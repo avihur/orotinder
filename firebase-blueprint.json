@@ -1,0 +1,380 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted administrator record granting Ace designation and moderation capabilities.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Public Yeshivat Orot Shaul student Chavruta card (contains zero PII such as email or phone).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "shiur": {
+          "type": "string",
+          "enum": ["שיעור א'", "שיעור ב'", "שיעור ג'", "שיעור ד'", "שיעור ה'", "שיעור ו'", "שונות", "שיעור ה'+"]
+        },
+        "sedarim": {
+          "type": "array",
+          "description": "Preferred study sessions (up to 3 values from בוקר, צהריים, ערב)."
+        },
+        "coffeeLevel": {
+          "type": "integer",
+          "description": "Humorous coffee dependency rating from 1 to 5."
+        },
+        "tefilaPunctuality": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "learningStyle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "favoriteMasechet": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 260
+        },
+        "photoUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65000
+        },
+        "isAdminAce": {
+          "type": "boolean"
+        },
+        "aceTitle": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "aceVoteCount": {
+          "type": "integer"
+        },
+        "likesReceivedCount": {
+          "type": "integer"
+        },
+        "superLikesReceivedCount": {
+          "type": "integer"
+        },
+        "lastSuperLikeDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "isDemo": {
+          "type": "boolean"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "availableNow": {
+          "type": "boolean",
+          "description": "Whether the student is currently available for an immediate Chavruta session."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "shiur",
+        "sedarim",
+        "coffeeLevel",
+        "tefilaPunctuality",
+        "learningStyle",
+        "favoriteMasechet",
+        "bio",
+        "photoUrl",
+        "isAdminAce",
+        "aceTitle",
+        "aceVoteCount",
+        "likesReceivedCount",
+        "superLikesReceivedCount",
+        "lastSuperLikeDate",
+        "isDemo",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Swipe": {
+      "title": "Swipe",
+      "description": "Directed swipe decision from one student to another.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["like", "pass", "superlike"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fromUid", "toUid", "direction", "createdAt"]
+    },
+    "AceVote": {
+      "title": "AceVote",
+      "description": "Community vote designating a fellow student as an Ace.",
+      "type": "object",
+      "properties": {
+        "voterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["voterUid", "targetUid", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Real-time incoming like, super-like, or match alert delivered to a student.",
+      "type": "object",
+      "properties": {
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "fromShiur": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "fromPhotoUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65000
+        },
+        "type": {
+          "type": "string",
+          "enum": ["incoming_like", "incoming_superlike", "match"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined", "read"]
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 260
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "toUid",
+        "fromUid",
+        "fromName",
+        "fromShiur",
+        "fromPhotoUrl",
+        "type",
+        "status",
+        "matchId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Match": {
+      "title": "Match",
+      "description": "Mutual Chavruta match between two students.",
+      "type": "object",
+      "properties": {
+        "userA": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userB": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participants": {
+          "type": "array",
+          "description": "Exactly 2 UIDs [userA, userB] for participant array-contains queries."
+        },
+        "isSuperMatch": {
+          "type": "boolean"
+        },
+        "lastMessageText": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userA",
+        "userB",
+        "participants",
+        "isSuperMatch",
+        "lastMessageText",
+        "lastMessageAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message inside a Chavruta match conversation.",
+      "type": "object",
+      "properties": {
+        "matchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "participants": {
+          "type": "array",
+          "description": "Exactly 2 UIDs mirrored from parent Match for secure list queries."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["matchId", "senderUid", "senderName", "participants", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Administrator registry for designating official Yeshiva Aces."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Public student Chavruta profiles without PII."
+    },
+    "/swipes/{swipeId}": {
+      "schema": { "$ref": "#/entities/Swipe" },
+      "description": "Directed student swipe actions keyed as {fromUid}_{toUid}."
+    },
+    "/aceVotes/{voteId}": {
+      "schema": { "$ref": "#/entities/AceVote" },
+      "description": "Community Ace votes keyed as {voterUid}_{targetUid}."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Real-time incoming like, superlike, and match notifications."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/Match" },
+      "description": "Mutual Chavruta match rooms keyed as {sortedUidA}_{sortedUidB}."
+    },
+    "/matches/{matchId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time chat messages within a Chavruta match room."
+    }
+  }
+}

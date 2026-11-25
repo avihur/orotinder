@@ -1,0 +1,464 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Primitives & Hardened Identity Helpers
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'avinoamhurwitz@gmail.com';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCompoundId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // ------------------------------------------------------------------
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'shiur', 'sedarim', 'coffeeLevel',
+          'tefilaPunctuality', 'learningStyle', 'favoriteMasechet', 'bio',
+          'photoUrl', 'isAdminAce', 'aceTitle', 'aceVoteCount',
+          'likesReceivedCount', 'superLikesReceivedCount', 'lastSuperLikeDate',
+          'isDemo', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'shiur', 'sedarim', 'coffeeLevel',
+          'tefilaPunctuality', 'learningStyle', 'favoriteMasechet', 'bio',
+          'photoUrl', 'isAdminAce', 'aceTitle', 'aceVoteCount',
+          'likesReceivedCount', 'superLikesReceivedCount', 'lastSuperLikeDate',
+          'isDemo', 'isActive', 'availableNow', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
+        data.shiur in ["שיעור א'", "שיעור ב'", "שיעור ג'", "שיעור ד'", "שיעור ה'", "שיעור ו'", "שונות", "שיעור ה'+"] &&
+        data.sedarim is list && data.sedarim.size() >= 1 && data.sedarim.size() <= 3 &&
+        data.sedarim.hasOnly(['בוקר', 'צהריים', 'ערב']) && data.sedarim[0] is string &&
+        data.coffeeLevel is int && data.coffeeLevel >= 1 && data.coffeeLevel <= 5 &&
+        data.tefilaPunctuality is string && data.tefilaPunctuality.size() >= 2 && data.tefilaPunctuality.size() <= 48 &&
+        data.learningStyle is string && data.learningStyle.size() >= 2 && data.learningStyle.size() <= 48 &&
+        data.favoriteMasechet is string && data.favoriteMasechet.size() >= 2 && data.favoriteMasechet.size() <= 48 &&
+        data.bio is string && data.bio.size() >= 4 && data.bio.size() <= 260 &&
+        data.photoUrl is string && data.photoUrl.size() >= 1 && data.photoUrl.size() <= 65000 &&
+        data.isAdminAce is bool &&
+        data.aceTitle is string && data.aceTitle.size() <= 48 &&
+        data.aceVoteCount is int && data.aceVoteCount >= 0 && data.aceVoteCount <= 100000 &&
+        data.likesReceivedCount is int && data.likesReceivedCount >= 0 && data.likesReceivedCount <= 100000 &&
+        data.superLikesReceivedCount is int && data.superLikesReceivedCount >= 0 && data.superLikesReceivedCount <= 100000 &&
+        data.lastSuperLikeDate is string && data.lastSuperLikeDate.size() <= 16 &&
+        data.isDemo is bool &&
+        data.isActive is bool &&
+        (!('availableNow' in data) || data.availableNow is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSwipe(data) {
+      return data.keys().hasAll(['fromUid', 'toUid', 'direction', 'createdAt']) &&
+        data.keys().hasOnly(['fromUid', 'toUid', 'direction', 'createdAt']) &&
+        isValidId(data.fromUid) &&
+        isValidId(data.toUid) &&
+        data.fromUid != data.toUid &&
+        data.direction in ['like', 'pass', 'superlike'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAceVote(data) {
+      return data.keys().hasAll(['voterUid', 'targetUid', 'createdAt']) &&
+        data.keys().hasOnly(['voterUid', 'targetUid', 'createdAt']) &&
+        isValidId(data.voterUid) &&
+        isValidId(data.targetUid) &&
+        data.voterUid != data.targetUid &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'toUid', 'fromUid', 'fromName', 'fromShiur', 'fromPhotoUrl',
+          'type', 'status', 'matchId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'toUid', 'fromUid', 'fromName', 'fromShiur', 'fromPhotoUrl',
+          'type', 'status', 'matchId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.toUid) &&
+        isValidId(data.fromUid) &&
+        data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 60 &&
+        data.fromShiur is string && data.fromShiur.size() >= 1 && data.fromShiur.size() <= 24 &&
+        data.fromPhotoUrl is string && data.fromPhotoUrl.size() >= 1 && data.fromPhotoUrl.size() <= 65000 &&
+        data.type in ['incoming_like', 'incoming_superlike', 'match'] &&
+        data.status in ['pending', 'accepted', 'declined', 'read'] &&
+        data.matchId is string && data.matchId.size() <= 260 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMatch(data) {
+      return data.keys().hasAll([
+          'userA', 'userB', 'participants', 'isSuperMatch',
+          'lastMessageText', 'lastMessageAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userA', 'userB', 'participants', 'isSuperMatch',
+          'lastMessageText', 'lastMessageAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userA) &&
+        isValidId(data.userB) &&
+        data.userA != data.userB &&
+        data.participants is list && data.participants.size() == 2 &&
+        data.participants[0] is string && data.participants[1] is string &&
+        data.participants[0] == data.userA && data.participants[1] == data.userB &&
+        data.isSuperMatch is bool &&
+        data.lastMessageText is string && data.lastMessageText.size() <= 500 &&
+        data.lastMessageAt is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll([
+          'matchId', 'senderUid', 'senderName', 'participants', 'text', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'matchId', 'senderUid', 'senderName', 'participants', 'text', 'createdAt'
+        ]) &&
+        isValidCompoundId(data.matchId) &&
+        isValidId(data.senderUid) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+        data.participants is list && data.participants.size() == 2 &&
+        data.participants[0] is string && data.participants[1] is string &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    function isMatchParticipant(matchId) {
+      let matchDoc = get(/databases/$(database)/documents/matches/$(matchId)).data;
+      return matchDoc.userA == request.auth.uid || matchDoc.userB == request.auth.uid;
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /admins/{uid}
+    // ------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.uid == request.auth.uid;
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminDoc(incoming()) &&
+        incoming().uid == uid && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /students/{studentId} (Public Yeshiva Cards — Zero PII)
+    // ------------------------------------------------------------------
+    match /students/{studentId} {
+      allow get: if isVerifiedUser() && isValidId(studentId) && (
+        existing().isActive == true || existing().uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.isActive == true || resource.data.uid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() && isValidId(studentId) && isValidStudent(incoming()) &&
+        incoming().uid == studentId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          // Action: Self registration (cannot self-assign Ace or fake counters)
+          (
+            studentId == request.auth.uid &&
+            incoming().isAdminAce == false &&
+            incoming().aceTitle == '' &&
+            incoming().aceVoteCount == 0 &&
+            incoming().likesReceivedCount == 0 &&
+            incoming().superLikesReceivedCount == 0 &&
+            incoming().isDemo == false
+          ) ||
+          // Action: Admin seeding demo student profile
+          (
+            isAdmin() && incoming().isDemo == true
+          )
+        );
+
+      allow update: if isVerifiedUser() && isValidId(studentId) && isValidStudent(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Owner editing own card & daily super-like date
+          (
+            studentId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'shiur', 'sedarim', 'coffeeLevel', 'tefilaPunctuality',
+              'learningStyle', 'favoriteMasechet', 'bio', 'photoUrl',
+              'lastSuperLikeDate', 'isActive', 'availableNow', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Peer adding community Ace vote (atomic with /aceVotes creation)
+          (
+            studentId != request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['aceVoteCount', 'updatedAt']) &&
+            incoming().aceVoteCount == existing().aceVoteCount + 1 &&
+            !exists(/databases/$(database)/documents/aceVotes/$(request.auth.uid + '_' + studentId)) &&
+            existsAfter(/databases/$(database)/documents/aceVotes/$(request.auth.uid + '_' + studentId))
+          ) ||
+          // Action 3: Peer removing community Ace vote (atomic with /aceVotes deletion)
+          (
+            studentId != request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['aceVoteCount', 'updatedAt']) &&
+            incoming().aceVoteCount == existing().aceVoteCount - 1 &&
+            exists(/databases/$(database)/documents/aceVotes/$(request.auth.uid + '_' + studentId)) &&
+            !existsAfter(/databases/$(database)/documents/aceVotes/$(request.auth.uid + '_' + studentId))
+          ) ||
+          // Action 4: Peer like counter increment (atomic with /swipes creation)
+          (
+            studentId != request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesReceivedCount', 'updatedAt']) &&
+            incoming().likesReceivedCount == existing().likesReceivedCount + 1 &&
+            !exists(/databases/$(database)/documents/swipes/$(request.auth.uid + '_' + studentId)) &&
+            existsAfter(/databases/$(database)/documents/swipes/$(request.auth.uid + '_' + studentId))
+          ) ||
+          // Action 5: Peer super-like counter increment (atomic with /swipes creation)
+          (
+            studentId != request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'likesReceivedCount', 'superLikesReceivedCount', 'updatedAt'
+            ]) &&
+            incoming().likesReceivedCount == existing().likesReceivedCount + 1 &&
+            incoming().superLikesReceivedCount == existing().superLikesReceivedCount + 1 &&
+            !exists(/databases/$(database)/documents/swipes/$(request.auth.uid + '_' + studentId)) &&
+            existsAfter(/databases/$(database)/documents/swipes/$(request.auth.uid + '_' + studentId))
+          ) ||
+          // Action 6: Admin designating Ace / moderating profile / resetting counters
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isAdminAce', 'aceTitle', 'aceVoteCount', 'likesReceivedCount',
+              'superLikesReceivedCount', 'lastSuperLikeDate', 'isActive', 'availableNow',
+              'displayName', 'shiur', 'sedarim', 'coffeeLevel',
+              'tefilaPunctuality', 'learningStyle', 'favoriteMasechet',
+              'bio', 'photoUrl', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(studentId);
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /swipes/{swipeId} (Keyed as {fromUid}_{toUid})
+    // ------------------------------------------------------------------
+    match /swipes/{swipeId} {
+      allow get: if isVerifiedUser() && isValidCompoundId(swipeId) && (
+        existing().fromUid == request.auth.uid ||
+        existing().toUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.fromUid == request.auth.uid ||
+        resource.data.toUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedUser() && isValidCompoundId(swipeId) && isValidSwipe(incoming()) &&
+        swipeId == request.auth.uid + '_' + incoming().toUid &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/students/$(incoming().toUid));
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidCompoundId(swipeId) && (
+        (existing().fromUid == request.auth.uid && existing().direction == 'pass') ||
+        isAdmin()
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /aceVotes/{voteId} (Keyed as {voterUid}_{targetUid})
+    // ------------------------------------------------------------------
+    match /aceVotes/{voteId} {
+      allow get: if isVerifiedUser() && isValidCompoundId(voteId) && (
+        existing().voterUid == request.auth.uid ||
+        existing().targetUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.voterUid == request.auth.uid ||
+        resource.data.targetUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedUser() && isValidCompoundId(voteId) && isValidAceVote(incoming()) &&
+        voteId == request.auth.uid + '_' + incoming().targetUid &&
+        incoming().voterUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/students/$(incoming().targetUid));
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidCompoundId(voteId) && (
+        existing().voterUid == request.auth.uid || isAdmin()
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /notifications/{notifId}
+    // ------------------------------------------------------------------
+    match /notifications/{notifId} {
+      allow get: if isVerifiedUser() && isValidCompoundId(notifId) && (
+        existing().toUid == request.auth.uid ||
+        existing().fromUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.toUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isVerifiedUser() && isValidCompoundId(notifId) && isValidNotification(incoming()) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          // Normal peer sending like/superlike/match alert
+          (
+            incoming().fromUid == request.auth.uid &&
+            incoming().toUid != request.auth.uid &&
+            exists(/databases/$(database)/documents/students/$(incoming().toUid))
+          ) ||
+          // Admin testing incoming notification flow from a demo student to self
+          (
+            isAdmin() &&
+            incoming().toUid == request.auth.uid &&
+            incoming().fromUid != request.auth.uid &&
+            exists(/databases/$(database)/documents/students/$(incoming().fromUid))
+          )
+        );
+
+      allow update: if isVerifiedUser() && isValidCompoundId(notifId) && isValidNotification(incoming()) &&
+        incoming().toUid == existing().toUid &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().fromName == existing().fromName &&
+        incoming().fromShiur == existing().fromShiur &&
+        incoming().fromPhotoUrl == existing().fromPhotoUrl &&
+        incoming().type == existing().type &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Recipient transitioning from pending -> terminal state (accepted/declined/read)
+          (
+            existing().toUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status in ['accepted', 'declined', 'read'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'updatedAt'])
+          ) ||
+          // Admin override
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidCompoundId(notifId) && (
+        existing().toUid == request.auth.uid || isAdmin()
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /matches/{matchId}
+    // ------------------------------------------------------------------
+    match /matches/{matchId} {
+      allow get: if isVerifiedUser() && isValidCompoundId(matchId) && (
+        existing().userA == request.auth.uid ||
+        existing().userB == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        (request.auth.uid in resource.data.participants) ||
+        isAdmin()
+      );
+
+      allow create: if isVerifiedUser() && isValidCompoundId(matchId) && isValidMatch(incoming()) &&
+        (request.auth.uid == incoming().userA || request.auth.uid == incoming().userB) &&
+        incoming().userA < incoming().userB &&
+        matchId == incoming().userA + '_' + incoming().userB &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().lastMessageAt == request.time &&
+        exists(/databases/$(database)/documents/students/$(incoming().userA)) &&
+        exists(/databases/$(database)/documents/students/$(incoming().userB));
+
+      allow update: if isVerifiedUser() && isValidCompoundId(matchId) && isValidMatch(incoming()) &&
+        incoming().userA == existing().userA &&
+        incoming().userB == existing().userB &&
+        incoming().participants == existing().participants &&
+        incoming().isSuperMatch == existing().isSuperMatch &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Participant updating last message preview
+          (
+            (existing().userA == request.auth.uid || existing().userB == request.auth.uid) &&
+            incoming().lastMessageAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageText', 'lastMessageAt', 'updatedAt'
+            ])
+          ) ||
+          // Admin override
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageText', 'lastMessageAt', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidCompoundId(matchId);
+
+      // Subcollection: /matches/{matchId}/messages/{messageId} (Master Gate)
+      match /messages/{messageId} {
+        allow get: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId) &&
+          isMatchParticipant(matchId);
+        allow list: if isVerifiedUser() && (
+          (request.auth.uid in resource.data.participants) ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId) &&
+          isValidMessage(incoming()) &&
+          incoming().matchId == matchId &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isMatchParticipant(matchId) &&
+          incoming().participants == get(/databases/$(database)/documents/matches/$(matchId)).data.participants;
+        allow update: if false;
+        allow delete: if isAdmin() && isValidCompoundId(matchId) && isValidId(messageId);
+      }
+    }
+  }
+}

@@ -1,0 +1,195 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #F8F7F4;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F1EFEA;
+  --border-hairline: #E7E5E0;
+  --ink-primary: #1C1917;
+  --ink-secondary: #57534E;
+  --ink-muted: #78716C;
+  --accent-primary: #1E3A8A;
+  --accent-ace: #B45309;
+  --accent-like: #15803D;
+  --accent-pass: #BE123C;
+}
+
+:root.dark {
+  --bg-canvas: #0B111E;
+  --bg-surface: #131B2E;
+  --bg-subtle: #1B253B;
+  --border-hairline: #27334D;
+  --ink-primary: #F1F5F9;
+  --ink-secondary: #CBD5E1;
+  --ink-muted: #94A3B8;
+  --accent-primary: #60A5FA;
+  --accent-ace: #FBBF24;
+  --accent-like: #4ADE80;
+  --accent-pass: #FB7185;
+}
+
+@layer base {
+  html {
+    font-family: 'Heebo', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    direction: rtl;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-x: none;
+    overflow-x: clip;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    overscroll-behavior-x: none;
+    overflow-x: clip;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Frank Ruhl Libre', Georgia, serif;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-mono-num {
+    font-family: 'IBM Plex Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Harmonized Beit Midrash Night Mode overrides for shared warm-editorial palette tokens */
+html.dark .bg-\[\#F8F7F4\],
+html.dark .bg-\[\#F8F7F4\]\/60 {
+  background-color: #0B111E !important;
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/92,
+html.dark .bg-white\/90,
+html.dark .bg-white\/80 {
+  background-color: #131B2E !important;
+}
+
+html.dark .bg-\[\#FAF9F7\],
+html.dark .bg-\[\#F1EFEA\],
+html.dark .bg-\[\#EFECE6\],
+html.dark .bg-\[\#ECEAE4\] {
+  background-color: #1B253B !important;
+}
+
+html.dark .bg-\[\#FFFDF7\],
+html.dark .bg-\[\#FFFBEB\] {
+  background-color: #261E0A !important;
+}
+
+html.dark .border-\[\#E7E5E0\],
+html.dark .border-\[\#D6D3CD\],
+html.dark .border-\[\#F1EFEA\] {
+  border-color: #27334D !important;
+}
+
+html.dark .divide-\[\#E7E5E0\] > :not(:last-child),
+html.dark .divide-\[\#F1EFEA\] > :not(:last-child) {
+  border-color: #27334D !important;
+}
+
+html.dark .text-\[\#1C1917\]:not([class*="bg-amber-"]) {
+  color: #F1F5F9 !important;
+}
+
+html.dark .text-\[\#57534E\] {
+  color: #CBD5E1 !important;
+}
+
+html.dark .text-\[\#78716C\],
+html.dark .text-\[\#A8A29E\] {
+  color: #94A3B8 !important;
+}
+
+html.dark .text-\[\#1E3A8A\]:not([class*="bg-\[\#1E3A8A\]"]) {
+  color: #60A5FA !important;
+}
+
+html.dark .text-\[\#B45309\]:not([class*="bg-\[\#B45309\]"]):not([class*="bg-amber-"]),
+html.dark .text-\[\#92400E\]:not([class*="bg-\[\#92400E\]"]):not([class*="bg-amber-"]),
+html.dark .text-\[\#78350F\]:not([class*="bg-amber-"]) {
+  color: #FBBF24 !important;
+}
+
+html.dark .text-\[\#15803D\]:not([class*="bg-\[\#15803D\]"]) {
+  color: #4ADE80 !important;
+}
+
+html.dark .text-\[\#BE123C\]:not([class*="bg-\[\#BE123C\]"]) {
+  color: #FB7185 !important;
+}
+
+html.dark .bg-\[\#1E3A8A\] {
+  background-color: #2563EB !important;
+}
+
+html.dark .hover\:bg-\[\#172554\]:hover {
+  background-color: #1D4ED8 !important;
+}
+
+html.dark .hover\:bg-\[\#FAF9F7\]:hover,
+html.dark .hover\:bg-\[\#F8F7F4\]:hover,
+html.dark .hover\:bg-\[\#F1EFEA\]:hover {
+  background-color: #23304C !important;
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea {
+  color-scheme: dark;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+@keyframes ace-shimmer {
+  0% {
+    transform: translateX(-160%) skewX(-22deg);
+  }
+  45%, 100% {
+    transform: translateX(260%) skewX(-22deg);
+  }
+}
+
+@keyframes ace-glint {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.85) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18) rotate(25deg);
+  }
+}
+
+.ace-shimmer-sweep {
+  animation: ace-shimmer 3.2s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
+}
+
+.ace-glint {
+  animation: ace-glint 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

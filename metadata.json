@@ -1,0 +1,6 @@
+{
+  "name": "חברותינדר — ישיבת אורות שאול",
+  "description": "אפליקציית הסוויפ והסתלבט של ישיבת אורות שאול למציאת חברותא, דירוג האסים של בית המדרש, התראות בזמן אמת וצ'אט לקביעת סדר לימוד.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

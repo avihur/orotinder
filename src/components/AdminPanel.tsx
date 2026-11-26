@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDownAZ,
   Award,
+  BarChart3,
   BellRing,
   Check,
   Crop,
@@ -28,6 +29,7 @@ import {
 } from '../constants/yeshivaData';
 import type { AdminResetAdditionsResult, ProfileFormInput } from '../services/chavrutaService';
 import { BLUEPRINT_LIMITS, type Seder, type Shiur, type StudentProfile } from '../types';
+import { AdminStatsView } from './AdminStatsView';
 import { ImageCropperModal } from './ImageCropperModal';
 import { ProfileSetupModal } from './ProfileSetupModal';
 
@@ -60,6 +62,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onClearDemoStudents,
   onSimulateIncomingLike,
 }) => {
+  const [adminSubTab, setAdminSubTab] = useState<'manage' | 'stats'>('manage');
   const [search, setSearch] = useState('');
   const [sortAlpha, setSortAlpha] = useState(false);
   const [editingUid, setEditingUid] = useState<string | null>(null);
@@ -225,22 +228,57 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </p>
         </div>
 
+        {adminSubTab === 'manage' && (
+          <button
+            type="button"
+            onClick={() => setShowAddForm((v) => !v)}
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#15803D] text-white text-sm font-semibold hover:bg-[#166534] transition-colors shrink-0 cursor-pointer"
+          >
+            {showAddForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            <span>{showAddForm ? 'סגור טופס הוספה' : 'הוסף כרטיסייה'}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Admin Sub-Navigation: Roster Management vs Full Statistics */}
+      <div className="flex items-center gap-2 border-b border-[#E7E5E0] pb-1">
         <button
           type="button"
-          onClick={() => setShowAddForm((v) => !v)}
-          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#15803D] text-white text-sm font-semibold hover:bg-[#166534] transition-colors shrink-0 cursor-pointer"
+          onClick={() => setAdminSubTab('manage')}
+          className={`inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            adminSubTab === 'manage'
+              ? 'bg-[#1E3A8A] text-white shadow-sm'
+              : 'bg-white text-[#57534E] border border-[#E7E5E0] hover:bg-[#F1EFEA]'
+          }`}
         >
-          {showAddForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-          <span>{showAddForm ? 'סגור טופס הוספה' : 'הוסף כרטיסייה'}</span>
+          <Shield className="w-4 h-4" />
+          <span>ניהול כרטיסיות ואסים</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAdminSubTab('stats')}
+          className={`inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            adminSubTab === 'stats'
+              ? 'bg-[#1E3A8A] text-white shadow-sm'
+              : 'bg-white text-[#57534E] border border-[#E7E5E0] hover:bg-[#F1EFEA]'
+          }`}
+        >
+          <BarChart3 className="w-4 h-4" />
+          <span>סטטיסטיקות מלאות (נדחה / אהב)</span>
         </button>
       </div>
 
-      {feedback && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-[#15803D] font-medium flex items-center gap-2">
-          <Check className="w-4 h-4 shrink-0" />
-          <span>{feedback}</span>
-        </div>
-      )}
+      {adminSubTab === 'stats' ? (
+        <AdminStatsView students={students} />
+      ) : (
+        <>
+          {feedback && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-[#15803D] font-medium flex items-center gap-2">
+              <Check className="w-4 h-4 shrink-0" />
+              <span>{feedback}</span>
+            </div>
+          )}
 
       {/* Admin-Only Add Student Card Form */}
       {showAddForm && (
@@ -881,6 +919,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           })}
         </div>
       </div>
+        </>
+      )}
 
       {/* Admin Full Card Editor Modal */}
       {editingCardStudent && (

@@ -39,6 +39,37 @@ service cloud.firestore {
       return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isOwnCompoundId(id) {
+      return isValidId(request.auth.uid) && (
+        id.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$') ||
+        id.matches('^[a-zA-Z0-9_\\-]+_' + request.auth.uid + '$')
+      );
+    }
+
+    function isValidTagItem(tag) {
+      return tag is string && tag.size() >= 2 && tag.size() <= 60;
+    }
+
+    function isValidProfileTags(tags) {
+      return tags is list && tags.size() <= 5 &&
+        (tags.size() < 1 || isValidTagItem(tags[0])) &&
+        (tags.size() < 2 || isValidTagItem(tags[1])) &&
+        (tags.size() < 3 || isValidTagItem(tags[2])) &&
+        (tags.size() < 4 || isValidTagItem(tags[3])) &&
+        (tags.size() < 5 || isValidTagItem(tags[4]));
+    }
+
+    function isValidMarkTags(tags) {
+      return tags is list && tags.size() <= 7 &&
+        (tags.size() < 1 || isValidTagItem(tags[0])) &&
+        (tags.size() < 2 || isValidTagItem(tags[1])) &&
+        (tags.size() < 3 || isValidTagItem(tags[2])) &&
+        (tags.size() < 4 || isValidTagItem(tags[3])) &&
+        (tags.size() < 5 || isValidTagItem(tags[4])) &&
+        (tags.size() < 6 || isValidTagItem(tags[5])) &&
+        (tags.size() < 7 || isValidTagItem(tags[6]));
+    }
+
     // ------------------------------------------------------------------
     // Validation Blueprints (Synchronized with firebase-blueprint.json)
     // ------------------------------------------------------------------
@@ -63,7 +94,8 @@ service cloud.firestore {
           'tefilaPunctuality', 'learningStyle', 'favoriteMasechet', 'bio',
           'photoUrl', 'isAdminAce', 'aceTitle', 'aceVoteCount',
           'likesReceivedCount', 'superLikesReceivedCount', 'lastSuperLikeDate',
-          'isDemo', 'isActive', 'availableNow', 'createdAt', 'updatedAt'
+          'isDemo', 'isActive', 'availableNow', 'claimedByUid', 'claimedFromUid',
+          'tags', 'lastActiveAt', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
@@ -85,6 +117,10 @@ service cloud.firestore {
         data.isDemo is bool &&
         data.isActive is bool &&
         (!('availableNow' in data) || data.availableNow is bool) &&
+        (!('claimedByUid' in data) || (data.claimedByUid is string && (data.claimedByUid == '' || isValidId(data.claimedByUid)))) &&
+        (!('claimedFromUid' in data) || isValidId(data.claimedFromUid)) &&
+        (!('tags' in data) || isValidProfileTags(data.tags)) &&
+        (!('lastActiveAt' in data) || data.lastActiveAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -156,7 +192,8 @@ service cloud.firestore {
           'matchId', 'senderUid', 'senderName', 'participants', 'text', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'matchId', 'senderUid', 'senderName', 'participants', 'text', 'createdAt'
+          'matchId', 'senderUid', 'senderName', 'participants', 'text',
+          'messageType', 'audioData', 'audioDurationSec', 'createdAt'
         ]) &&
         isValidCompoundId(data.matchId) &&
         isValidId(data.senderUid) &&
@@ -164,7 +201,44 @@ service cloud.firestore {
         data.participants is list && data.participants.size() == 2 &&
         data.participants[0] is string && data.participants[1] is string &&
         data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+        (!('messageType' in data) || data.messageType in ['text', 'voice']) &&
+        (
+          ((!('messageType' in data) || data.messageType == 'text') && !('audioData' in data) && !('audioDurationSec' in data)) ||
+          (
+            ('messageType' in data) &&
+            data.messageType == 'voice' &&
+            ('audioData' in data) &&
+            data.audioData is string &&
+            data.audioData.size() >= 30 &&
+            data.audioData.size() <= 350000 &&
+            data.audioData.matches('^data:audio/(webm|ogg|mp4|mpeg|wav|aac);base64,[A-Za-z0-9+/=]+$') &&
+            ('audioDurationSec' in data) &&
+            data.audioDurationSec is int &&
+            data.audioDurationSec >= 1 &&
+            data.audioDurationSec <= 30
+          )
+        ) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['targetUid', 'rating', 'tags', 'quote', 'createdAt']) &&
+        data.keys().hasOnly(['targetUid', 'rating', 'tags', 'quote', 'createdAt']) &&
+        isValidId(data.targetUid) &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        isValidProfileTags(data.tags) &&
+        data.quote is string && data.quote.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPersonalCardMark(data) {
+      return data.keys().hasAll(['ownerUid', 'targetUid', 'tags', 'note', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'targetUid', 'tags', 'note', 'updatedAt']) &&
+        isValidId(data.ownerUid) &&
+        isValidId(data.targetUid) &&
+        isValidMarkTags(data.tags) &&
+        data.note is string && data.note.size() <= 120 &&
+        data.updatedAt is timestamp;
     }
 
     function isMatchParticipant(matchId) {
@@ -189,7 +263,10 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /students/{studentId} {
       allow get: if isVerifiedUser() && isValidId(studentId) && (
-        existing().isActive == true || existing().uid == request.auth.uid || isAdmin()
+        resource == null ||
+        existing().isActive == true ||
+        existing().uid == request.auth.uid ||
+        isAdmin()
       );
       allow list: if isVerifiedUser() && (
         resource.data.isActive == true || resource.data.uid == request.auth.uid
@@ -198,18 +275,46 @@ service cloud.firestore {
       allow create: if isVerifiedUser() && isValidId(studentId) && isValidStudent(incoming()) &&
         incoming().uid == studentId &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          // Action: Self registration (cannot self-assign Ace or fake counters)
+        incoming().updatedAt == request.time &&
+        (!('lastActiveAt' in incoming()) || incoming().lastActiveAt == request.time) && (
+          // Action A: Claiming an existing unclaimed Yeshiva roster card atomically
           (
             studentId == request.auth.uid &&
+            incoming().isDemo == false &&
+            ('claimedFromUid' in incoming()) &&
+            incoming().claimedByUid == request.auth.uid &&
+            exists(/databases/$(database)/documents/students/$(incoming().claimedFromUid)) &&
+            get(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.isDemo == true &&
+            get(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.isActive == true &&
+            (
+              !('claimedByUid' in get(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data) ||
+              get(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.claimedByUid == ''
+            ) &&
+            incoming().displayName == get(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.displayName &&
+            incoming().isAdminAce == get(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.isAdminAce &&
+            incoming().aceTitle == get(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.aceTitle &&
+            incoming().aceVoteCount == get(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.aceVoteCount &&
+            incoming().likesReceivedCount == get(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.likesReceivedCount &&
+            incoming().superLikesReceivedCount == get(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.superLikesReceivedCount &&
+            getAfter(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.isActive == false &&
+            getAfter(/databases/$(database)/documents/students/$(incoming().claimedFromUid)).data.claimedByUid == request.auth.uid
+          ) ||
+          // Action B: Self registration or claiming roster entry when demo card is not yet in DB
+          (
+            studentId == request.auth.uid &&
+            incoming().isDemo == false &&
+            (
+              !('claimedFromUid' in incoming()) ||
+              !exists(/databases/$(database)/documents/students/$(incoming().claimedFromUid))
+            ) &&
+            (!('claimedByUid' in incoming()) || incoming().claimedByUid == request.auth.uid) &&
             incoming().isAdminAce == false &&
             incoming().aceTitle == '' &&
             incoming().aceVoteCount == 0 &&
             incoming().likesReceivedCount == 0 &&
-            incoming().superLikesReceivedCount == 0 &&
-            incoming().isDemo == false
+            incoming().superLikesReceivedCount == 0
           ) ||
-          // Action: Admin seeding demo student profile
+          // Action C: Admin seeding demo student profile
           (
             isAdmin() && incoming().isDemo == true
           )
@@ -219,14 +324,16 @@ service cloud.firestore {
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Action 1: Owner editing own card & daily super-like date
+          // Action 1: Owner editing own card & daily super-like date (displayName locked after sign-in)
           (
             studentId == request.auth.uid &&
+            incoming().displayName == existing().displayName &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'shiur', 'sedarim', 'coffeeLevel', 'tefilaPunctuality',
-              'learningStyle', 'favoriteMasechet', 'bio', 'photoUrl',
-              'lastSuperLikeDate', 'isActive', 'availableNow', 'updatedAt'
-            ])
+              'shiur', 'sedarim', 'coffeeLevel', 'tefilaPunctuality',
+              'learningStyle', 'favoriteMasechet', 'bio', 'photoUrl', 'tags',
+              'lastSuperLikeDate', 'isActive', 'availableNow', 'lastActiveAt', 'updatedAt'
+            ]) &&
+            (!incoming().diff(existing()).affectedKeys().hasAny(['lastActiveAt']) || incoming().lastActiveAt == request.time)
           ) ||
           // Action 2: Peer adding community Ace vote (atomic with /aceVotes creation)
           (
@@ -271,12 +378,64 @@ service cloud.firestore {
               'superLikesReceivedCount', 'lastSuperLikeDate', 'isActive', 'availableNow',
               'displayName', 'shiur', 'sedarim', 'coffeeLevel',
               'tefilaPunctuality', 'learningStyle', 'favoriteMasechet',
-              'bio', 'photoUrl', 'updatedAt'
+              'bio', 'photoUrl', 'tags', 'claimedByUid', 'claimedFromUid', 'updatedAt'
             ])
+          ) ||
+          // Action 7: Verified user claiming an unclaimed Yeshiva roster card atomically
+          (
+            studentId != request.auth.uid &&
+            existing().isDemo == true &&
+            existing().isActive == true &&
+            (!('claimedByUid' in existing()) || existing().claimedByUid == '') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isActive', 'claimedByUid', 'updatedAt'
+            ]) &&
+            incoming().isActive == false &&
+            incoming().claimedByUid == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/students/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/students/$(request.auth.uid)).data.claimedFromUid == studentId
+          ) ||
+          // Action 8: Peer like counter decrement (atomic with /swipes deletion)
+          (
+            studentId != request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesReceivedCount', 'updatedAt']) &&
+            existing().likesReceivedCount >= 1 &&
+            incoming().likesReceivedCount == existing().likesReceivedCount - 1 &&
+            exists(/databases/$(database)/documents/swipes/$(request.auth.uid + '_' + studentId)) &&
+            get(/databases/$(database)/documents/swipes/$(request.auth.uid + '_' + studentId)).data.direction == 'like' &&
+            !existsAfter(/databases/$(database)/documents/swipes/$(request.auth.uid + '_' + studentId))
+          ) ||
+          // Action 9: Peer super-like counter decrement (atomic with /swipes deletion)
+          (
+            studentId != request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'likesReceivedCount', 'superLikesReceivedCount', 'updatedAt'
+            ]) &&
+            existing().likesReceivedCount >= 1 &&
+            existing().superLikesReceivedCount >= 1 &&
+            incoming().likesReceivedCount == existing().likesReceivedCount - 1 &&
+            incoming().superLikesReceivedCount == existing().superLikesReceivedCount - 1 &&
+            exists(/databases/$(database)/documents/swipes/$(request.auth.uid + '_' + studentId)) &&
+            get(/databases/$(database)/documents/swipes/$(request.auth.uid + '_' + studentId)).data.direction == 'superlike' &&
+            !existsAfter(/databases/$(database)/documents/swipes/$(request.auth.uid + '_' + studentId))
           )
         );
 
       allow delete: if isAdmin() && isValidId(studentId);
+
+      // Subcollection: /students/{studentId}/reviews/{reviewId} (Anonymous Reviews)
+      match /reviews/{reviewId} {
+        allow get: if isVerifiedUser() && isValidId(studentId) && isValidId(reviewId);
+        allow list: if isVerifiedUser() && resource.data.targetUid == studentId;
+        allow create: if isVerifiedUser() && isValidId(studentId) && isValidId(reviewId) &&
+          isValidReview(incoming()) &&
+          incoming().targetUid == studentId &&
+          studentId != request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/students/$(studentId));
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(studentId) && isValidId(reviewId);
+      }
     }
 
     // ------------------------------------------------------------------
@@ -284,8 +443,11 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /swipes/{swipeId} {
       allow get: if isVerifiedUser() && isValidCompoundId(swipeId) && (
-        existing().fromUid == request.auth.uid ||
-        existing().toUid == request.auth.uid ||
+        (resource == null && isOwnCompoundId(swipeId)) ||
+        (resource != null && (
+          existing().fromUid == request.auth.uid ||
+          existing().toUid == request.auth.uid
+        )) ||
         isAdmin()
       );
       allow list: if isVerifiedUser() && (
@@ -300,7 +462,7 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/students/$(incoming().toUid));
       allow update: if false;
       allow delete: if isVerifiedUser() && isValidCompoundId(swipeId) && (
-        (existing().fromUid == request.auth.uid && existing().direction == 'pass') ||
+        existing().fromUid == request.auth.uid ||
         isAdmin()
       );
     }
@@ -310,8 +472,11 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /aceVotes/{voteId} {
       allow get: if isVerifiedUser() && isValidCompoundId(voteId) && (
-        existing().voterUid == request.auth.uid ||
-        existing().targetUid == request.auth.uid ||
+        (resource == null && isOwnCompoundId(voteId)) ||
+        (resource != null && (
+          existing().voterUid == request.auth.uid ||
+          existing().targetUid == request.auth.uid
+        )) ||
         isAdmin()
       );
       allow list: if isVerifiedUser() && (
@@ -335,12 +500,15 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /notifications/{notifId} {
       allow get: if isVerifiedUser() && isValidCompoundId(notifId) && (
-        existing().toUid == request.auth.uid ||
-        existing().fromUid == request.auth.uid ||
+        (resource != null && (
+          existing().toUid == request.auth.uid ||
+          existing().fromUid == request.auth.uid
+        )) ||
         isAdmin()
       );
       allow list: if isVerifiedUser() && (
         resource.data.toUid == request.auth.uid ||
+        resource.data.fromUid == request.auth.uid ||
         isAdmin()
       );
 
@@ -387,7 +555,13 @@ service cloud.firestore {
         );
 
       allow delete: if isVerifiedUser() && isValidCompoundId(notifId) && (
-        existing().toUid == request.auth.uid || isAdmin()
+        existing().toUid == request.auth.uid ||
+        (
+          existing().fromUid == request.auth.uid &&
+          existing().status == 'pending' &&
+          existing().type in ['incoming_like', 'incoming_superlike']
+        ) ||
+        isAdmin()
       );
     }
 
@@ -396,8 +570,11 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /matches/{matchId} {
       allow get: if isVerifiedUser() && isValidCompoundId(matchId) && (
-        existing().userA == request.auth.uid ||
-        existing().userB == request.auth.uid ||
+        (resource == null && isOwnCompoundId(matchId)) ||
+        (resource != null && (
+          existing().userA == request.auth.uid ||
+          existing().userB == request.auth.uid
+        )) ||
         isAdmin()
       );
       allow list: if isVerifiedUser() && (
@@ -459,6 +636,31 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isAdmin() && isValidCompoundId(matchId) && isValidId(messageId);
       }
+    }
+
+    // ------------------------------------------------------------------
+    // Collection: /users/{userId}/cardMarks/{targetUid} (Strictly Private Per-User Marks)
+    // ------------------------------------------------------------------
+    match /users/{userId}/cardMarks/{targetUid} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidId(targetUid) &&
+        request.auth.uid == userId;
+      allow list: if isVerifiedUser() && userId == request.auth.uid &&
+        resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(userId) && isValidId(targetUid) &&
+        userId == request.auth.uid &&
+        isValidPersonalCardMark(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().targetUid == targetUid &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/students/$(targetUid));
+      allow update: if isVerifiedUser() && isValidId(userId) && isValidId(targetUid) &&
+        userId == request.auth.uid &&
+        isValidPersonalCardMark(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().targetUid == existing().targetUid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(targetUid) &&
+        userId == request.auth.uid;
     }
   }
 }

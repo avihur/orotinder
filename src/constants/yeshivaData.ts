@@ -43,6 +43,10 @@ export const TEFILA_OPTIONS = [
   'מגיע בדיוק לקדושה',
   'מספיק לאשרי של הסוף',
   'קפה ביד עוד לפני ברוך שאמר',
+  'נכנס בשמע ישראל של חזרת הש"ץ',
+  'מתעורר כשהחזן אומר מודים',
+  'ראשון במניין... כשהוא לא ישן',
+  'שם תפילין במהירות של פורמולה 1',
 ];
 
 export const LEARNING_STYLE_OPTIONS = [
@@ -51,6 +55,10 @@ export const LEARNING_STYLE_OPTIONS = [
   'חברותא + שיחת נפש + קפה',
   'מפרק קושיות רעק"א',
   'תוספות אחד ומספיק להיום',
+  'מתווכח עם רש"י עד השקיעה',
+  'תירוץ אחד ב-20 דקות ודי',
+  'עיון עמוק עד ההפסקה לבורקס',
+  'משולש ברמודה: גמרא-קפה-שיחה',
 ];
 
 export const MASECHET_OPTIONS = [
@@ -82,12 +90,140 @@ export const QUICK_CHAT_PROMPTS = [
 
 export const COMMUNITY_ACE_THRESHOLD = 25;
 
+export const UNSET_DETAIL_TEXT = 'עדיין לא עודכנו פרטים...';
+
+export function isAnyAce(student: Pick<StudentProfile, 'isAdminAce' | 'aceVoteCount'>): boolean {
+  return Boolean(student.isAdminAce || isCommunityAce(student));
+}
+
 export function isCommunityAce(student: Pick<StudentProfile, 'aceVoteCount'>): boolean {
   return (student.aceVoteCount || 0) >= COMMUNITY_ACE_THRESHOLD;
 }
 
-export function isAnyAce(student: Pick<StudentProfile, 'isAdminAce' | 'aceVoteCount'>): boolean {
-  return Boolean(student.isAdminAce || isCommunityAce(student));
+export interface LastActiveStatus {
+  label: string;
+  isOnlineNow: boolean;
+  isRecent: boolean;
+  hasActivity: boolean;
+}
+
+export function getStudentLastActiveMs(
+  student: Pick<
+    StudentProfile,
+    'lastActiveAt' | 'updatedAt' | 'createdAt' | 'isDemo' | 'claimedByUid' | 'claimedFromUid'
+  >
+): number {
+  const direct = student.lastActiveAt?.toMillis?.();
+  if (typeof direct === 'number' && direct > 0) {
+    return direct;
+  }
+  if (student.isDemo && !student.claimedByUid && !student.claimedFromUid) {
+    return 0;
+  }
+  return student.updatedAt?.toMillis?.() ?? student.createdAt?.toMillis?.() ?? 0;
+}
+
+export function formatLastActiveHebrew(
+  student: Pick<
+    StudentProfile,
+    'lastActiveAt' | 'updatedAt' | 'createdAt' | 'isDemo' | 'claimedByUid' | 'claimedFromUid'
+  >,
+  nowMs: number = Date.now()
+): LastActiveStatus {
+  const ts = getStudentLastActiveMs(student);
+  if (ts <= 0) {
+    return {
+      label: 'טרם התחבר לאפליקציה',
+      isOnlineNow: false,
+      isRecent: false,
+      hasActivity: false,
+    };
+  }
+
+  const diffMs = Math.max(0, nowMs - ts);
+  const diffMins = Math.floor(diffMs / 60_000);
+
+  if (diffMins < 3) {
+    return {
+      label: 'פעיל עכשיו',
+      isOnlineNow: true,
+      isRecent: true,
+      hasActivity: true,
+    };
+  }
+
+  if (diffMins < 60) {
+    return {
+      label: diffMins === 1 ? 'נראה לאחרונה לפני דקה' : `נראה לאחרונה לפני ${diffMins} דקות`,
+      isOnlineNow: false,
+      isRecent: diffMins <= 20,
+      hasActivity: true,
+    };
+  }
+
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) {
+    const label =
+      diffHours === 1
+        ? 'נראה לאחרונה לפני שעה'
+        : diffHours === 2
+        ? 'נראה לאחרונה לפני שעתיים'
+        : `נראה לאחרונה לפני ${diffHours} שעות`;
+    return {
+      label,
+      isOnlineNow: false,
+      isRecent: false,
+      hasActivity: true,
+    };
+  }
+
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) {
+    return {
+      label: 'נראה לאחרונה אתמול',
+      isOnlineNow: false,
+      isRecent: false,
+      hasActivity: true,
+    };
+  }
+  if (diffDays === 2) {
+    return {
+      label: 'נראה לאחרונה לפני יומיים',
+      isOnlineNow: false,
+      isRecent: false,
+      hasActivity: true,
+    };
+  }
+  if (diffDays < 7) {
+    return {
+      label: `נראה לאחרונה לפני ${diffDays} ימים`,
+      isOnlineNow: false,
+      isRecent: false,
+      hasActivity: true,
+    };
+  }
+
+  return {
+    label: 'נראה לאחרונה לפני מעל שבוע',
+    isOnlineNow: false,
+    isRecent: false,
+    hasActivity: true,
+  };
+}
+
+const SHIUR_RANK_WEIGHT: Record<string, number> = {
+  "שיעור א'": 1,
+  "שיעור ב'": 2,
+  "שיעור ג'": 3,
+  "שיעור ד'": 4,
+  "שיעור ה'": 5,
+  "שיעור ה'+": 5.5,
+  "שיעור ו'": 6,
+  'שונות': 0,
+};
+
+export function getShiurRankWeight(shiur: Shiur | string): number {
+  return SHIUR_RANK_WEIGHT[shiur] ?? 0;
 }
 
 export function matchesShiursFilter(studentShiur: Shiur, selectedShiurs: Shiur[]): boolean {
@@ -111,7 +247,7 @@ export function calculateChavrutaCompatibility(
   me: StudentProfile | null | undefined,
   target: StudentProfile
 ): ChavrutaCompatibility | null {
-  if (!me) return null;
+  if (!me || isUnclaimedRosterDetails(me) || isUnclaimedRosterDetails(target)) return null;
   let score = 20;
   const reasons: string[] = [];
 
@@ -180,17 +316,7 @@ export interface DemoStudentSeed {
   superLikesReceivedCount: number;
 }
 
-const SEDER_COMBOS: Seder[][] = [
-  ['בוקר', 'ערב'],
-  ['בוקר', 'צהריים'],
-  ['בוקר', 'צהריים', 'ערב'],
-  ['ערב'],
-  ['בוקר'],
-  ['צהריים', 'ערב'],
-  ['צהריים'],
-];
-
-const BIOS_POOL = [
+const LEGACY_BIOS_POOL = [
   'מחפש חברותא שיודע לריב על רש"י בכבוד ואז לצחוק על זה במטבחון. מבטיח לא להיעלם להפסקת קפה ארוכה.',
   'מביא תרמוס שחור עם הל מהבית. אם לא סיימנו סוגיה עד 12:30 לפחות פתרנו את בעיות העולם.',
   'פותח גמרא בזמן על הדקה. אם תביא מחברת מסודרת ותסביר לי מה התוספות באמת רצה — יש פה חברותא לכל הזמן.',
@@ -216,6 +342,32 @@ const BIOS_POOL = [
   'סטנדר עומד, קול ברור, וראש פתוח לכל מהלך חדש בסוגיה. מוכן לעיון אמיתי.',
   'שילוב מדויק של רצינות בבית המדרש וצחוקים בארוחת ערב. בוא נסגור חברותא!',
 ];
+
+export function isLegacySeededBio(bio: string): boolean {
+  return LEGACY_BIOS_POOL.some((sample) => bio.startsWith(sample));
+}
+
+export function isUnclaimedRosterDetails(
+  student: Pick<
+    StudentProfile,
+    'uid' | 'isDemo' | 'claimedByUid' | 'bio' | 'learningStyle' | 'favoriteMasechet' | 'tefilaPunctuality'
+  >
+): boolean {
+  if (
+    student.bio.startsWith(UNSET_DETAIL_TEXT) ||
+    student.learningStyle === UNSET_DETAIL_TEXT ||
+    student.favoriteMasechet === UNSET_DETAIL_TEXT ||
+    student.tefilaPunctuality === UNSET_DETAIL_TEXT
+  ) {
+    return true;
+  }
+  return Boolean(
+    student.isDemo &&
+      !student.claimedByUid &&
+      !student.uid.startsWith('custom_') &&
+      isLegacySeededBio(student.bio)
+  );
+}
 
 type RosterTuple = readonly [name: string, shiur: Shiur, note?: string];
 
@@ -494,25 +646,24 @@ export const YESHIVA_ROSTER: readonly RosterTuple[] = [
   ['עמיחי שרלו', "שיעור א'"],
 ];
 
-function formatStudentBio(idx: number, note?: string): string {
-  const base = BIOS_POOL[idx % BIOS_POOL.length];
-  if (!note) return base;
-  if (note === 'אלול') return `${base} (זמן אלול בישיבה)`;
-  if (note === 'נובמבר') return `${base} (מחזור נובמבר)`;
-  if (note === 'חייל') return `${base} (משלב שירות וגמרא)`;
-  return base;
+function formatUnsetBio(note?: string): string {
+  if (!note) return UNSET_DETAIL_TEXT;
+  if (note === 'אלול') return `${UNSET_DETAIL_TEXT} (זמן אלול)`;
+  if (note === 'נובמבר') return `${UNSET_DETAIL_TEXT} (מחזור נובמבר)`;
+  if (note === 'חייל') return `${UNSET_DETAIL_TEXT} (חייל)`;
+  return UNSET_DETAIL_TEXT;
 }
 
 export const DEMO_STUDENTS: DemoStudentSeed[] = YESHIVA_ROSTER.map(([name, shiur, note], idx) => ({
   uid: `yeshiva_${String(idx + 1).padStart(3, '0')}`,
   displayName: name,
   shiur,
-  sedarim: SEDER_COMBOS[idx % SEDER_COMBOS.length],
-  coffeeLevel: (idx % 5) + 1,
-  tefilaPunctuality: TEFILA_OPTIONS[idx % TEFILA_OPTIONS.length],
-  learningStyle: LEARNING_STYLE_OPTIONS[(idx * 3) % LEARNING_STYLE_OPTIONS.length],
-  favoriteMasechet: MASECHET_OPTIONS[(idx * 5) % MASECHET_OPTIONS.length],
-  bio: formatStudentBio(idx, note),
+  sedarim: ['בוקר'],
+  coffeeLevel: 3,
+  tefilaPunctuality: UNSET_DETAIL_TEXT,
+  learningStyle: UNSET_DETAIL_TEXT,
+  favoriteMasechet: UNSET_DETAIL_TEXT,
+  bio: formatUnsetBio(note),
   photoUrl: CURATED_AVATARS[idx % CURATED_AVATARS.length].url,
   isAdminAce: false,
   aceTitle: '',

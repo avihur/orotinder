@@ -106,6 +106,25 @@
           "type": "boolean",
           "description": "Whether the student is currently available for an immediate Chavruta session."
         },
+        "claimedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the real student who claimed this card."
+        },
+        "claimedFromUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Roster card ID from which this authenticated student claimed their card."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 5 self-selected descriptive/humorous tags shown on the student card."
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of when the student was last active in the app."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -339,12 +358,92 @@
           "minLength": 1,
           "maxLength": 500
         },
+        "messageType": {
+          "type": "string",
+          "enum": ["text", "voice"],
+          "description": "Message format: standard text or short voice note."
+        },
+        "audioData": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 350000,
+          "pattern": "^data:audio/(webm|ogg|mp4|mpeg|wav|aac);base64,[A-Za-z0-9+/=]+$",
+          "description": "Base64 audio data URI for short voice messages (max 30s)."
+        },
+        "audioDurationSec": {
+          "type": "integer",
+          "description": "Voice message duration in seconds (1 to 30)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
         }
       },
       "required": ["matchId", "senderUid", "senderName", "participants", "text", "createdAt"]
+    },
+    "AnonymousReview": {
+      "title": "AnonymousReview",
+      "description": "Anonymous Chavruta review submitted for a student profile without exposing author identity.",
+      "type": "object",
+      "properties": {
+        "targetUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Star rating from 1 to 5."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 5 Hebrew review tags from the curated Chavruta review tag pool."
+        },
+        "quote": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional short anonymous Hebrew review quote."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["targetUid", "rating", "tags", "quote", "createdAt"]
+    },
+    "PersonalCardMark": {
+      "title": "PersonalCardMark",
+      "description": "Private per-user tags and personal note on a student card, strictly visible only to the owner.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 7 private tags selected by the user for this card."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional private note visible only to the owner."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "targetUid", "tags", "note", "updatedAt"]
     }
   },
   "firestore": {
@@ -375,6 +474,14 @@
     "/matches/{matchId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Real-time chat messages within a Chavruta match room."
+    },
+    "/students/{studentId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/AnonymousReview" },
+      "description": "Anonymous Chavruta star ratings, tags, and short quotes for a student."
+    },
+    "/users/{userId}/cardMarks/{targetUid}": {
+      "schema": { "$ref": "#/entities/PersonalCardMark" },
+      "description": "Private personal tags and notes marked by a user on any card, isolated per user."
     }
   }
 }

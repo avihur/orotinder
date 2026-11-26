@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import {
   Award,
   BarChart3,
@@ -13,17 +14,30 @@ import {
   Radio,
   Star,
   TrendingUp,
+  User,
 } from 'lucide-react';
-import { COFFEE_LEVEL_LABELS, isAnyAce, isCommunityAce } from '../constants/yeshivaData';
+import {
+  COFFEE_LEVEL_LABELS,
+  isAnyAce,
+  isCommunityAce,
+  isUnclaimedRosterDetails,
+  UNSET_DETAIL_TEXT,
+} from '../constants/yeshivaData';
 import type { MatchRecord, StudentProfile, SwipeRecord } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
+import { StudentExpandedModal } from './StudentExpandedModal';
 
 interface ProfileViewProps {
   profile: StudentProfile;
   mySwipes: SwipeRecord[];
   matches: MatchRecord[];
+  studentsByUid?: Map<string, StudentProfile>;
+  myAceVotedUids?: Set<string>;
   remainingAceVotesToday: number;
   onToggleAvailableNow?: (next: boolean) => Promise<void>;
+  onAceVote?: (student: StudentProfile) => Promise<void>;
+  onOpenMatchChat?: (matchId: string) => void;
+  onRemoveLike?: (student: StudentProfile) => Promise<void>;
   onEdit: () => void;
   onSignOut: () => void;
 }
@@ -32,14 +46,51 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   mySwipes,
   matches,
+  studentsByUid,
+  myAceVotedUids,
   remainingAceVotesToday,
   onToggleAvailableNow,
+  onAceVote,
+  onOpenMatchChat,
+  onRemoveLike,
   onEdit,
   onSignOut,
 }) => {
   const [togglingAvailable, setTogglingAvailable] = useState(false);
+  const [inspectedUid, setInspectedUid] = useState<string | null>(null);
+  const [removingUid, setRemovingUid] = useState<string | null>(null);
   const ace = isAnyAce(profile);
   const commAce = isCommunityAce(profile);
+
+  const matchesByPeerUid = useMemo(() => {
+    const map = new Map<string, MatchRecord>();
+    for (const m of matches) {
+      const peerUid = m.userA === profile.uid ? m.userB : m.userA;
+      map.set(peerUid, m);
+    }
+    return map;
+  }, [matches, profile.uid]);
+
+  const likedItems = useMemo(() => {
+    if (!studentsByUid) return [];
+    const items: Array<{ student: StudentProfile; swipe: SwipeRecord }> = [];
+    for (const sw of mySwipes) {
+      if (sw.direction !== 'like' && sw.direction !== 'superlike') continue;
+      const st = studentsByUid.get(sw.toUid);
+      if (st) items.push({ student: st, swipe: sw });
+    }
+    items.sort((a, b) => {
+      const ta = a.swipe.createdAt?.toMillis?.() ?? 0;
+      const tb = b.swipe.createdAt?.toMillis?.() ?? 0;
+      return tb - ta;
+    });
+    return items;
+  }, [mySwipes, studentsByUid]);
+
+  const inspectedItem = useMemo(
+    () => (inspectedUid ? likedItems.find((item) => item.student.uid === inspectedUid) || null : null),
+    [inspectedUid, likedItems]
+  );
 
   const totalSwipes = mySwipes.length;
   const likesSent = mySwipes.filter(
@@ -154,6 +205,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </p>
 
               <p className="mt-4 text-sm text-[#1C1917] leading-relaxed">{profile.bio}</p>
+
+              {Array.isArray(profile.tags) && profile.tags.length > 0 ? (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {profile.tags.slice(0, 5).map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-2.5 py-1 rounded-lg bg-[#F8F7F4] border border-[#E7E5E0] text-xs font-semibold text-[#1E3A8A]"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-2.5 text-xs text-[#78716C]">
+                  עדיין לא בחרת תגיות אישיות — לחץ על ״ערוך כרטיסייה״ כדי להוסיף עד 5 תגיות שמתארות אותך.
+                </p>
+              )}
 
               <div className="mt-5 pt-4 border-t border-[#E7E5E0] space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
@@ -293,6 +361,108 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       </section>
 
+      {/* Previously Liked Student Cards */}
+      <section className="bg-white rounded-3xl border border-[#E7E5E0] p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2 border-b border-[#F1EFEA] pb-3">
+          <div className="flex items-center gap-2">
+            <Heart className="w-5 h-5 text-[#15803D]" />
+            <h3 className="font-display text-2xl font-bold text-[#1C1917]">
+              כרטיסיות שעשית עליהן לייק
+            </h3>
+          </div>
+          <span className="font-mono-num text-xs font-bold text-[#78716C]">
+            {likedItems.length}
+          </span>
+        </div>
+
+        {likedItems.length === 0 ? (
+          <p className="text-xs sm:text-sm text-[#78716C]">
+            עדיין לא שלחת לייק לאף תלמיד. לאחר סוויפ ימינה או סדר בוקר תוכל לחזור לצפות בכרטיסייה כאן.
+          </p>
+        ) : (
+          <div className="divide-y divide-[#F1EFEA] max-h-96 overflow-y-auto">
+            {likedItems.map(({ student, swipe }) => {
+              const match = matchesByPeerUid.get(student.uid);
+              return (
+                <div
+                  key={student.uid}
+                  className="py-2.5 px-2 flex items-center justify-between gap-2.5 hover:bg-[#FAF9F7] rounded-xl transition-colors"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setInspectedUid(student.uid)}
+                    className="flex-1 min-w-0 flex items-center gap-3 text-right cursor-pointer"
+                  >
+                    <div className="w-11 h-12 rounded-xl overflow-hidden bg-[#F1EFEA] border border-[#E7E5E0] shrink-0 flex items-center justify-center">
+                      {student.photoUrl ? (
+                        <img
+                          src={student.photoUrl}
+                          alt={student.displayName}
+                          referrerPolicy="no-referrer"
+                          className={`w-full h-full object-cover ${
+                            student.photoUrl.startsWith('data:image/') ? 'object-center' : 'object-top'
+                          }`}
+                        />
+                      ) : (
+                        <User className="w-5 h-5 text-[#78716C]" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#1C1917] truncate flex items-center gap-1.5">
+                        <span>{student.displayName}</span>
+                        {isAnyAce(student) && (
+                          <Award className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+                        )}
+                      </p>
+                      <p className="text-xs text-[#78716C] truncate">
+                        {student.shiur} ·{' '}
+                        {isUnclaimedRosterDetails(student)
+                          ? UNSET_DETAIL_TEXT
+                          : `מסכת ${student.favoriteMasechet}`}
+                      </p>
+                    </div>
+                  </button>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {match ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#15803D]">
+                        מאץ׳ ✓
+                      </span>
+                    ) : (
+                      <>
+                        {swipe.direction === 'superlike' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-xs font-bold text-[#B45309]">
+                            <Star className="w-3 h-3 fill-amber-400" />
+                            <span className="hidden sm:inline">סדר בוקר</span>
+                          </span>
+                        )}
+                        {onRemoveLike && (
+                          <button
+                            type="button"
+                            disabled={removingUid === student.uid}
+                            onClick={async () => {
+                              setRemovingUid(student.uid);
+                              try {
+                                await onRemoveLike(student);
+                              } finally {
+                                setRemovingUid((curr) => (curr === student.uid ? null : curr));
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-[#BE123C] transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            {removingUid === student.uid ? 'מסיר...' : 'הסר לייק'}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {/* Profile Actions */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -316,6 +486,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <span>התנתק</span>
         </button>
       </div>
+
+      <AnimatePresence>
+        {inspectedItem && (
+          <StudentExpandedModal
+            student={inspectedItem.student}
+            myProfile={profile}
+            canSuperLike={false}
+            hasVotedAce={myAceVotedUids?.has(inspectedItem.student.uid) ?? false}
+            existingSwipeDirection={inspectedItem.swipe.direction}
+            matchId={matchesByPeerUid.get(inspectedItem.student.uid)?.id ?? null}
+            disableSharedLayout={true}
+            onClose={() => setInspectedUid(null)}
+            onAceVote={onAceVote ? () => void onAceVote(inspectedItem.student) : undefined}
+            onOpenMatchChat={onOpenMatchChat}
+            onRemoveLike={
+              onRemoveLike
+                ? async () => {
+                    await onRemoveLike(inspectedItem.student);
+                    setInspectedUid(null);
+                  }
+                : undefined
+            }
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 };

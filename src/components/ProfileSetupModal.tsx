@@ -1,15 +1,21 @@
-import React, { useRef, useState } from 'react';
-import { Camera, Coffee, Crop, Save, Upload, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Camera, Coffee, Crop, Save, Search, Tag, Upload, X } from 'lucide-react';
 import {
   COFFEE_LEVEL_LABELS,
   CURATED_AVATARS,
+  isUnclaimedRosterDetails,
   LEARNING_STYLE_OPTIONS,
   MASECHET_OPTIONS,
   SEDER_OPTIONS,
   SHIUR_OPTIONS,
   TEFILA_OPTIONS,
 } from '../constants/yeshivaData';
-import type { ProfileFormInput } from '../services/chavrutaService';
+import {
+  MAX_STUDENT_PROFILE_TAGS,
+  STUDENT_TAG_CATEGORIES,
+  STUDENT_TAG_POOL,
+  type ProfileFormInput,
+} from '../services/chavrutaService';
 import { BLUEPRINT_LIMITS, type Seder, type Shiur, type StudentProfile } from '../types';
 import { ImageCropperModal } from './ImageCropperModal';
 
@@ -17,8 +23,11 @@ interface ProfileSetupModalProps {
   existingProfile: StudentProfile | null;
   defaultDisplayName: string;
   isFirstTime: boolean;
+  lockDisplayName?: boolean;
   modalTitle?: string;
   modalSubtitle?: string;
+  submitLabel?: string;
+  onSignOut?: () => void;
   onSave: (input: ProfileFormInput) => Promise<void>;
   onClose?: () => void;
 }
@@ -36,11 +45,15 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
   existingProfile,
   defaultDisplayName,
   isFirstTime,
+  lockDisplayName = false,
   modalTitle,
   modalSubtitle,
+  submitLabel,
+  onSignOut,
   onSave,
   onClose,
 }) => {
+  const isClaimingUnsetCard = Boolean(existingProfile && isUnclaimedRosterDetails(existingProfile));
   const [displayName, setDisplayName] = useState(
     existingProfile?.displayName || defaultDisplayName || ''
   );
@@ -50,21 +63,33 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
   );
   const [coffeeLevel, setCoffeeLevel] = useState<number>(existingProfile?.coffeeLevel || 3);
   const [tefilaPunctuality, setTefilaPunctuality] = useState(
-    existingProfile?.tefilaPunctuality || TEFILA_OPTIONS[0]
+    existingProfile && !isClaimingUnsetCard && TEFILA_OPTIONS.includes(existingProfile.tefilaPunctuality)
+      ? existingProfile.tefilaPunctuality
+      : TEFILA_OPTIONS[0]
   );
   const [learningStyle, setLearningStyle] = useState(
-    existingProfile?.learningStyle || LEARNING_STYLE_OPTIONS[0]
+    existingProfile && !isClaimingUnsetCard && LEARNING_STYLE_OPTIONS.includes(existingProfile.learningStyle)
+      ? existingProfile.learningStyle
+      : LEARNING_STYLE_OPTIONS[0]
   );
   const [favoriteMasechet, setFavoriteMasechet] = useState(
-    existingProfile?.favoriteMasechet || MASECHET_OPTIONS[0]
+    existingProfile && !isClaimingUnsetCard && MASECHET_OPTIONS.includes(existingProfile.favoriteMasechet)
+      ? existingProfile.favoriteMasechet
+      : MASECHET_OPTIONS[0]
   );
   const [bio, setBio] = useState(
-    existingProfile?.bio ||
-      'מחפש חברותא טובה בבית המדרש, ראש פתוח וקפה שחור לפני שפותחים תוספות.'
+    existingProfile && !isClaimingUnsetCard
+      ? existingProfile.bio
+      : ''
   );
   const [photoUrl, setPhotoUrl] = useState(
     existingProfile?.photoUrl || CURATED_AVATARS[0].url
   );
+  const [selectedTags, setSelectedTags] = useState<string[]>(
+    Array.isArray(existingProfile?.tags) ? existingProfile.tags.slice(0, MAX_STUDENT_PROFILE_TAGS) : []
+  );
+  const [tagCategory, setTagCategory] = useState<string>('all');
+  const [tagSearch, setTagSearch] = useState('');
   const [availableNow, setAvailableNow] = useState<boolean>(
     Boolean(existingProfile?.availableNow)
   );
@@ -73,6 +98,28 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const visibleTags = useMemo(() => {
+    const base =
+      tagCategory === 'all'
+        ? STUDENT_TAG_POOL
+        : STUDENT_TAG_CATEGORIES.find((c) => c.id === tagCategory)?.tags || [];
+    const q = tagSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((tag) => tag.toLowerCase().includes(q));
+  }, [tagCategory, tagSearch]);
+
+  const toggleTag = (tag: string) => {
+    setSelectedTags((prev) => {
+      if (prev.includes(tag)) {
+        return prev.filter((item) => item !== tag);
+      }
+      if (prev.length >= MAX_STUDENT_PROFILE_TAGS) {
+        return prev;
+      }
+      return [...prev, tag];
+    });
+  };
 
   const toggleSeder = (s: Seder) => {
     setSedarim((prev) => {
@@ -120,6 +167,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
         favoriteMasechet,
         bio,
         photoUrl,
+        tags: selectedTags,
         availableNow,
       });
       onClose?.();
@@ -143,7 +191,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
               {modalSubtitle || 'כך החבר׳ה בישיבת אורות שאול יראו אותך בחפיסת הסוויפים'}
             </p>
           </div>
-          {!isFirstTime && onClose && (
+          {!isFirstTime && onClose ? (
             <button
               type="button"
               onClick={onClose}
@@ -152,6 +200,18 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
             >
               <X className="w-5 h-5" />
             </button>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0">
+              {onSignOut && (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="min-h-[38px] px-3 rounded-xl border border-[#D6D3CD] bg-white text-xs font-semibold text-[#BE123C] hover:bg-rose-50 transition-colors cursor-pointer"
+                >
+                  החלף חשבון
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -253,12 +313,24 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                 id="profile-name"
                 type="text"
                 required
+                readOnly={lockDisplayName}
                 maxLength={BLUEPRINT_LIMITS.displayNameMax}
                 value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
+                onChange={(e) => {
+                  if (!lockDisplayName) setDisplayName(e.target.value);
+                }}
                 placeholder="למשל: אבינועם הורביץ"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D6D3CD] bg-white text-sm text-[#1C1917] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/25 focus:border-[#1E3A8A]"
+                className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm focus:outline-none ${
+                  lockDisplayName
+                    ? 'border-[#E7E5E0] bg-[#F1EFEA] text-[#57534E] cursor-not-allowed'
+                    : 'border-[#D6D3CD] bg-white text-[#1C1917] focus:ring-2 focus:ring-[#1E3A8A]/25 focus:border-[#1E3A8A]'
+                }`}
               />
+              {lockDisplayName && (
+                <p className="mt-1 text-[11px] text-[#78716C]">
+                  שם משויך לכרטיסייה שלך מהרשימה (לא ניתן לשינוי)
+                </p>
+              )}
             </div>
 
             <div>
@@ -414,6 +486,111 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
             />
           </div>
 
+          {/* Self-Description Tags Picker (Up to 5 tags across 11 categories) */}
+          <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAF9F7] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-sm font-bold text-[#1C1917] flex items-center gap-1.5">
+                  <Tag className="w-4 h-4 text-[#1E3A8A]" />
+                  <span>תגיות שמתארות אותי על הכרטיסייה</span>
+                </span>
+                <p className="text-[11px] text-[#57534E] mt-0.5">
+                  בחר עד {MAX_STUDENT_PROFILE_TAGS} תגיות מצחיקות ומדויקות — כולן יוצגו ישירות על הכרטיסייה שלך!
+                </p>
+              </div>
+              <span className="font-mono-num text-xs font-bold px-2.5 py-1 rounded-lg bg-white border border-[#E7E5E0] text-[#1E3A8A] shrink-0">
+                {selectedTags.length}/{MAX_STUDENT_PROFILE_TAGS}
+              </span>
+            </div>
+
+            {selectedTags.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pb-1">
+                {selectedTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleTag(tag)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1E3A8A] text-white text-xs font-semibold hover:bg-[#172554] transition-colors cursor-pointer"
+                  >
+                    <span>{tag}</span>
+                    <X className="w-3 h-3 opacity-85" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Category Tabs */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setTagCategory('all')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                  tagCategory === 'all'
+                    ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                    : 'bg-white text-[#57534E] border-[#D6D3CD] hover:border-[#1E3A8A]'
+                }`}
+              >
+                הכל ({STUDENT_TAG_POOL.length})
+              </button>
+              {STUDENT_TAG_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setTagCategory(cat.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    tagCategory === cat.id
+                      ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                      : 'bg-white text-[#57534E] border-[#D6D3CD] hover:border-[#1E3A8A]'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Tag Search */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#78716C] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={tagSearch}
+                onChange={(e) => setTagSearch(e.target.value)}
+                placeholder="חפש תגית (למשל: קפה, שנ״צ, טשולנט, תוספות, גיטרה)..."
+                aria-label="חיפוש תגיות פרופיל"
+                className="w-full min-h-[36px] pr-8 pl-3 rounded-xl border border-[#D6D3CD] bg-white text-xs text-[#1C1917] placeholder:text-[#78716C] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/25"
+              />
+            </div>
+
+            {/* Tag Pool */}
+            <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto content-start pl-1">
+              {visibleTags.length === 0 ? (
+                <p className="text-xs text-[#78716C] py-2">לא נמצאו תגיות תואמות לחיפוש.</p>
+              ) : (
+                visibleTags.map((tag) => {
+                  const picked = selectedTags.includes(tag);
+                  const maxed = selectedTags.length >= MAX_STUDENT_PROFILE_TAGS && !picked;
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      disabled={maxed}
+                      onClick={() => toggleTag(tag)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                        picked
+                          ? 'bg-[#1E3A8A] text-white border-[#1E3A8A] cursor-pointer'
+                          : maxed
+                          ? 'bg-[#F1EFEA] text-[#A8A29E] border-[#E7E5E0] opacity-55 cursor-not-allowed'
+                          : 'bg-white text-[#1C1917] border-[#D6D3CD] hover:border-[#1E3A8A] cursor-pointer'
+                      }`}
+                    >
+                      {tag}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
           {/* Available Now Toggle */}
           <label className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-[#E7E5E0] bg-[#FAF9F7] cursor-pointer">
             <div>
@@ -455,7 +632,11 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
               className="inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl bg-[#1E3A8A] text-white text-sm font-semibold hover:bg-[#172554] transition-colors disabled:opacity-60 cursor-pointer"
             >
               <Save className="w-4 h-4" />
-              <span>{saving ? 'שומר...' : isFirstTime ? 'יאללה לבית המדרש' : 'שמור שינויים'}</span>
+              <span>
+                {saving
+                  ? 'שומר...'
+                  : submitLabel || (isFirstTime ? 'יאללה לבית המדרש' : 'שמור שינויים')}
+              </span>
             </button>
           </div>
         </form>

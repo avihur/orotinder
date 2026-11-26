@@ -4,8 +4,11 @@ import { Award, BookOpen, Clock, Coffee, Heart, Maximize2, Sparkles, Star, User,
 import {
   calculateChavrutaCompatibility,
   COFFEE_LEVEL_LABELS,
+  formatLastActiveHebrew,
   isAnyAce,
   isCommunityAce,
+  isUnclaimedRosterDetails,
+  UNSET_DETAIL_TEXT,
 } from '../constants/yeshivaData';
 import type { StudentProfile, SwipeDirection } from '../types';
 import { playSwipeSound } from '../utils/swipeSounds';
@@ -13,6 +16,8 @@ import { playSwipeSound } from '../utils/swipeSounds';
 interface SwipeCardProps {
   student: StudentProfile;
   myProfile?: StudentProfile | null;
+  nowMs?: number;
+  cardTags?: string[];
   isTop: boolean;
   canSuperLike: boolean;
   canAceVote?: boolean;
@@ -21,6 +26,9 @@ interface SwipeCardProps {
   hasVotedAce?: boolean;
   forcedDirection?: SwipeDirection | null;
   skipInitialAnim?: boolean;
+  allowedDirections?: SwipeDirection[];
+  allowDoubleTapAce?: boolean;
+  wrongActionHint?: string;
   onSwipe: (direction: SwipeDirection) => void;
   onPullDownFilter?: () => void;
   onDoubleTapAce?: () => void;
@@ -30,6 +38,8 @@ interface SwipeCardProps {
 export const SwipeCard: React.FC<SwipeCardProps> = ({
   student,
   myProfile = null,
+  nowMs,
+  cardTags = [],
   isTop,
   canSuperLike,
   canAceVote = true,
@@ -38,6 +48,9 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
   hasVotedAce = false,
   forcedDirection = null,
   skipInitialAnim = false,
+  allowedDirections,
+  allowDoubleTapAce = true,
+  wrongActionHint,
   onSwipe,
   onPullDownFilter,
   onDoubleTapAce,
@@ -165,6 +178,10 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
       return;
     }
     if (info.offset.y < -95 && Math.abs(info.offset.x) < 90) {
+      if (allowedDirections && !allowedDirections.includes('superlike')) {
+        triggerShake(wrongActionHint || 'כיוון זה אינו זמין כאן');
+        return;
+      }
       if (!canSuperLike) {
         triggerShake('ניצלת את ההזמנה היומית לסדר בוקר');
         return;
@@ -179,6 +196,10 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
       return;
     }
     if (info.offset.x > 95 || info.velocity.x > 400) {
+      if (allowedDirections && !allowedDirections.includes('like')) {
+        triggerShake(wrongActionHint || 'כיוון זה אינו זמין כאן');
+        return;
+      }
       if (!myProfile || alreadySwiped) {
         triggerShake(
           !myProfile ? 'יש להשלים את הכרטיסייה שלך קודם' : 'כבר שלחת בקשה לתלמיד זה'
@@ -189,6 +210,10 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
       return;
     }
     if (info.offset.x < -95 || info.velocity.x < -400) {
+      if (allowedDirections && !allowedDirections.includes('pass')) {
+        triggerShake(wrongActionHint || 'כיוון זה אינו זמין כאן');
+        return;
+      }
       if (!myProfile || alreadySwiped) {
         triggerShake(
           !myProfile ? 'יש להשלים את הכרטיסייה שלך קודם' : 'כבר שלחת בקשה לתלמיד זה'
@@ -206,6 +231,10 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
   const triggerDoubleTapAce = () => {
     if (!isTop || exitingDir || !onDoubleTapAce) return;
     lastDoubleTapAtRef.current = Date.now();
+    if (!allowDoubleTapAce) {
+      triggerShake(wrongActionHint || 'יש להחליק את הכרטיסייה לפי ההוראה');
+      return;
+    }
     if (!canAceVote) {
       triggerShake(
         hasVotedAce ? 'כבר הצבעת אס לתלמיד זה' : 'ניצלת את 2 הצבעות האס להיום'
@@ -246,7 +275,9 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
 
   const aceActive = isAnyAce(student);
   const communityAce = isCommunityAce(student);
+  const detailsUnset = isUnclaimedRosterDetails(student);
   const compatibility = calculateChavrutaCompatibility(myProfile, student);
+  const lastActive = formatLastActiveHebrew(student, nowMs);
 
   return (
     <motion.article
@@ -311,7 +342,13 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
       <motion.div
         layoutId={isTop ? `student-photo-${student.uid}` : undefined}
         transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-        className="relative h-[51%] min-h-[215px] bg-[#ECEAE4] overflow-hidden shrink-0"
+        className={`relative bg-[#ECEAE4] overflow-hidden shrink-0 ${
+          cardTags.length >= 4
+            ? 'h-[39%] min-h-[164px]'
+            : cardTags.length > 0
+            ? 'h-[44%] min-h-[184px]'
+            : 'h-[51%] min-h-[215px]'
+        }`}
       >
         {!imgError && student.photoUrl ? (
           <img
@@ -397,44 +434,70 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
               {student.shiur}
             </span>
           </div>
-          {(compatibility || student.availableNow) && (
-            <div className="mt-1.5 flex items-center gap-2 flex-wrap">
-              {student.availableNow && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-bold bg-emerald-600/95 text-white shadow-sm backdrop-blur-sm">
-                  <span className="w-2 h-2 rounded-full bg-emerald-200 animate-pulse" />
-                  <span>פנוי לסדר עכשיו</span>
-                </span>
-              )}
-              {compatibility && (
-                <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold backdrop-blur-sm ${
-                    compatibility.score >= 75
-                      ? 'bg-emerald-500/90 text-white'
-                      : compatibility.score >= 50
-                      ? 'bg-amber-400/90 text-[#1C1917]'
-                      : 'bg-white/25 text-white'
-                  }`}
-                >
-                  <Sparkles className="w-3 h-3 shrink-0" />
-                  <span className="font-mono-num">{compatibility.score}% התאמה</span>
-                </span>
-              )}
-              {compatibility && compatibility.reasons.length > 0 && (
-                <span className="text-xs text-white/90 truncate">
-                  משותף: {compatibility.reasons.slice(0, 2).join(' · ')}
-                </span>
-              )}
-            </div>
-          )}
+          <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+            {student.availableNow && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-bold bg-emerald-600/95 text-white shadow-sm backdrop-blur-sm">
+                <span className="w-2 h-2 rounded-full bg-emerald-200 animate-pulse" />
+                <span>פנוי לסדר עכשיו</span>
+              </span>
+            )}
+            <span
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold backdrop-blur-sm border ${
+                lastActive.isOnlineNow
+                  ? 'bg-emerald-950/75 border-emerald-400/60 text-emerald-200'
+                  : lastActive.hasActivity
+                  ? 'bg-black/55 border-white/25 text-white/95'
+                  : 'bg-black/45 border-white/15 text-white/75'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  lastActive.isOnlineNow
+                    ? 'bg-emerald-400 animate-pulse'
+                    : lastActive.isRecent
+                    ? 'bg-amber-300'
+                    : lastActive.hasActivity
+                    ? 'bg-white/70'
+                    : 'bg-white/35'
+                }`}
+              />
+              <span>{lastActive.label}</span>
+            </span>
+            {compatibility && (
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold backdrop-blur-sm ${
+                  compatibility.score >= 75
+                    ? 'bg-emerald-500/90 text-white'
+                    : compatibility.score >= 50
+                    ? 'bg-amber-400/90 text-[#1C1917]'
+                    : 'bg-white/25 text-white'
+                }`}
+              >
+                <Sparkles className="w-3 h-3 shrink-0" />
+                <span className="font-mono-num">{compatibility.score}% התאמה</span>
+              </span>
+            )}
+            {compatibility && compatibility.reasons.length > 0 && (
+              <span className="text-xs text-white/90 truncate">
+                משותף: {compatibility.reasons.slice(0, 2).join(' · ')}
+              </span>
+            )}
+          </div>
           <div className="mt-1.5 flex items-center gap-2 text-xs sm:text-[13px] text-white/85 flex-wrap">
-            <span>סדרים: {student.sedarim.join(' · ')}</span>
-            <span aria-hidden="true">/</span>
-            <span>מסכת {student.favoriteMasechet}</span>
+            {detailsUnset ? (
+              <span>{UNSET_DETAIL_TEXT}</span>
+            ) : (
+              <>
+                <span>סדרים: {student.sedarim.join(' · ')}</span>
+                <span aria-hidden="true">/</span>
+                <span>מסכת {student.favoriteMasechet}</span>
+              </>
+            )}
           </div>
         </div>
       </motion.div>
 
-      {/* Card Body: Bio + Clean Unboxed Humorous Metrics (overflow-hidden prevents touch scroll hijack) */}
+      {/* Card Body: Bio + Tags + Clean Unboxed Humorous Metrics (overflow-hidden prevents touch scroll hijack) */}
       <div
         className={`flex-1 p-4 sm:p-5 flex flex-col justify-between overflow-hidden ${
           aceActive
@@ -442,7 +505,36 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
             : 'bg-white'
         }`}
       >
-        <p className="text-sm text-[#1C1917] leading-relaxed line-clamp-3">{student.bio}</p>
+        <div className="space-y-1.5 min-h-0">
+          <p
+            className={`text-sm leading-snug ${
+              cardTags.length >= 4
+                ? 'line-clamp-2'
+                : cardTags.length > 0
+                ? 'line-clamp-2'
+                : 'line-clamp-3'
+            } ${detailsUnset ? 'text-[#78716C] italic' : 'text-[#1C1917]'}`}
+          >
+            {detailsUnset ? UNSET_DETAIL_TEXT : student.bio}
+          </p>
+
+          {cardTags.length > 0 && (
+            <div className="flex flex-wrap gap-1 max-h-[96px] overflow-hidden">
+              {cardTags.slice(0, 5).map((tag) => (
+                <span
+                  key={tag}
+                  className={`px-2 py-0.5 rounded-md text-[10.5px] leading-tight font-semibold border truncate max-w-[190px] ${
+                    aceActive
+                      ? 'bg-amber-100/85 border-amber-300/80 text-[#78350F]'
+                      : 'bg-[#F8F7F4] border-[#E7E5E0] text-[#44403C]'
+                  }`}
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div
           className={`mt-2.5 pt-3 border-t grid grid-cols-2 gap-x-3 gap-y-2 text-xs ${
@@ -454,9 +546,15 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
               <Coffee className="w-3.5 h-3.5 text-[#B45309]" />
               <span>רמת קפה</span>
             </span>
-            <p className="mt-0.5 font-semibold text-[#1C1917] truncate">
-              <span className="font-mono-num text-[#B45309]">{student.coffeeLevel}/5</span> ·{' '}
-              {COFFEE_LEVEL_LABELS[student.coffeeLevel]}
+            <p className={`mt-0.5 truncate ${detailsUnset ? 'text-[#78716C]' : 'font-semibold text-[#1C1917]'}`}>
+              {detailsUnset ? (
+                UNSET_DETAIL_TEXT
+              ) : (
+                <>
+                  <span className="font-mono-num text-[#B45309]">{student.coffeeLevel}/5</span> ·{' '}
+                  {COFFEE_LEVEL_LABELS[student.coffeeLevel]}
+                </>
+              )}
             </p>
           </div>
 
@@ -465,8 +563,8 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
               <Clock className="w-3.5 h-3.5 text-[#1E3A8A]" />
               <span>דיוק לתפילה</span>
             </span>
-            <p className="mt-0.5 font-semibold text-[#1C1917] truncate">
-              {student.tefilaPunctuality}
+            <p className={`mt-0.5 truncate ${detailsUnset ? 'text-[#78716C]' : 'font-semibold text-[#1C1917]'}`}>
+              {detailsUnset ? UNSET_DETAIL_TEXT : student.tefilaPunctuality}
             </p>
           </div>
 
@@ -480,8 +578,8 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
                 <BookOpen className="w-3.5 h-3.5 text-[#15803D]" />
                 <span>סגנון לימוד</span>
               </span>
-              <p className="mt-0.5 font-semibold text-[#1C1917] truncate">
-                {student.learningStyle}
+              <p className={`mt-0.5 truncate ${detailsUnset ? 'text-[#78716C]' : 'font-semibold text-[#1C1917]'}`}>
+                {detailsUnset ? UNSET_DETAIL_TEXT : student.learningStyle}
               </p>
             </div>
             {student.superLikesReceivedCount > 0 && (

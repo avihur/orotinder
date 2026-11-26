@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Award, Heart, Search, Sparkles, Star, Trophy, User, X } from 'lucide-react';
-import { calculateChavrutaCompatibility, isAnyAce } from '../constants/yeshivaData';
+import {
+  calculateChavrutaCompatibility,
+  getShiurRankWeight,
+  isAnyAce,
+  isUnclaimedRosterDetails,
+  UNSET_DETAIL_TEXT,
+} from '../constants/yeshivaData';
 import type { StudentProfile } from '../types';
 
 type BoardFilter = 'all' | 'aces' | 'likes' | 'compatibility';
@@ -34,21 +40,31 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     );
 
     return base.sort((a, b) => {
+      const shiurDiff = getShiurRankWeight(b.shiur) - getShiurRankWeight(a.shiur);
+
       if (boardFilter === 'compatibility') {
         const compA = calculateChavrutaCompatibility(myProfile, a)?.score ?? 0;
         const compB = calculateChavrutaCompatibility(myProfile, b)?.score ?? 0;
         if (compB !== compA) return compB - compA;
+        if (shiurDiff !== 0) return shiurDiff;
         if (b.likesReceivedCount !== a.likesReceivedCount) {
           return b.likesReceivedCount - a.likesReceivedCount;
         }
-        return b.superLikesReceivedCount - a.superLikesReceivedCount;
+        if (b.superLikesReceivedCount !== a.superLikesReceivedCount) {
+          return b.superLikesReceivedCount - a.superLikesReceivedCount;
+        }
+        return a.displayName.localeCompare(b.displayName, 'he');
       }
 
       if (boardFilter === 'likes') {
         if (b.likesReceivedCount !== a.likesReceivedCount) {
           return b.likesReceivedCount - a.likesReceivedCount;
         }
-        return b.superLikesReceivedCount - a.superLikesReceivedCount;
+        if (b.superLikesReceivedCount !== a.superLikesReceivedCount) {
+          return b.superLikesReceivedCount - a.superLikesReceivedCount;
+        }
+        if (shiurDiff !== 0) return shiurDiff;
+        return a.displayName.localeCompare(b.displayName, 'he');
       }
 
       if (boardFilter === 'aces') {
@@ -58,17 +74,25 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         if (b.superLikesReceivedCount !== a.superLikesReceivedCount) {
           return b.superLikesReceivedCount - a.superLikesReceivedCount;
         }
-        return (b.aceVoteCount || 0) - (a.aceVoteCount || 0);
+        if ((b.aceVoteCount || 0) !== (a.aceVoteCount || 0)) {
+          return (b.aceVoteCount || 0) - (a.aceVoteCount || 0);
+        }
+        if (shiurDiff !== 0) return shiurDiff;
+        return a.displayName.localeCompare(b.displayName, 'he');
       }
 
-      // 'all' (דירוג כללי): אסים ראשונים, ואחריהם לפי מי שקיבל הכי הרבה לייקים
+      // 'all' (דירוג כללי): אסים ראשונים, אחריהם לפי לייקים, ובשוויון קדימות לשיעור גבוה יותר
       const aAce = isAnyAce(a) ? 1 : 0;
       const bAce = isAnyAce(b) ? 1 : 0;
       if (bAce !== aAce) return bAce - aAce;
       if (b.likesReceivedCount !== a.likesReceivedCount) {
         return b.likesReceivedCount - a.likesReceivedCount;
       }
-      return b.superLikesReceivedCount - a.superLikesReceivedCount;
+      if (b.superLikesReceivedCount !== a.superLikesReceivedCount) {
+        return b.superLikesReceivedCount - a.superLikesReceivedCount;
+      }
+      if (shiurDiff !== 0) return shiurDiff;
+      return a.displayName.localeCompare(b.displayName, 'he');
     });
   }, [students, myUid, myProfile, boardFilter, searchQuery]);
 
@@ -222,7 +246,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                       </span>
                     )}
                     {ace && <span aria-hidden="true">·</span>}
-                    <span className="truncate">{student.learningStyle}</span>
+                    <span className="truncate">
+                      {isUnclaimedRosterDetails(student) ? UNSET_DETAIL_TEXT : student.learningStyle}
+                    </span>
                   </div>
 
                   {/* Very small subtle Ace votes indicator + mobile likes */}

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel';
 import { AuthLanding } from './components/AuthLanding';
+import { ClaimCardModal } from './components/ClaimCardModal';
 import { InstallGateModal } from './components/InstallGateModal';
 import { InstructionsModal } from './components/InstructionsModal';
 import { LeaderboardView } from './components/LeaderboardView';
@@ -34,8 +35,11 @@ import {
   calculateChavrutaCompatibility,
   DEMO_STUDENTS,
   DEMO_STUDENT_UIDS,
+  getStudentLastActiveMs,
   isAnyAce,
+  isLegacySeededBio,
   matchesShiursFilter,
+  type DemoStudentSeed,
 } from './constants/yeshivaData';
 import {
   auth,
@@ -58,11 +62,14 @@ import {
   adminSimulateIncomingLike,
   adminUpdateAceStatus,
   adminUpdateStudentCard,
+  claimStudentCard,
   performSwipe,
+  removeSwipe,
   resetMyPasses,
   respondToNotification,
   toggleAceVote,
   toggleMyAvailableNow,
+  touchMyLastActive,
   upsertMyProfile,
   type ProfileFormInput,
 } from './services/chavrutaService';
@@ -84,9 +91,10 @@ interface CelebrationState {
   isSuperMatch: boolean;
 }
 
-const INSTALL_DONE_STORAGE_KEY = 'chavrutinder_install_done_v1';
-const INSTRUCTIONS_SEEN_STORAGE_KEY = 'chavrutinder_instructions_seen_v1';
+const INSTALL_DONE_STORAGE_PREFIX = 'chavrutinder_install_done_v2_';
+const INSTRUCTIONS_SEEN_STORAGE_PREFIX = 'chavrutinder_tutorial_v2_';
 const DARK_MODE_STORAGE_KEY = 'chavrutinder_dark_mode_v1';
+const CLAIM_UID_STORAGE_KEY = 'chavrutinder_claim_uid_v1';
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
@@ -94,22 +102,23 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [preselectedClaimUid, setPreselectedClaimUid] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return window.sessionStorage.getItem(CLAIM_UID_STORAGE_KEY) || '';
+  });
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.localStorage.getItem(DARK_MODE_STORAGE_KEY) === '1';
   });
 
-  // First-open PWA install gate & instructions modal state
+  // Post-login PWA install gate & instructions tutorial state (per signed-in user)
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const [installConfirmed, setInstallConfirmed] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem(INSTALL_DONE_STORAGE_KEY) === '1';
-  });
-  const [instructionsSeen, setInstructionsSeen] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem(INSTRUCTIONS_SEEN_STORAGE_KEY) === '1';
-  });
+  const [installConfirmed, setInstallConfirmed] = useState<boolean>(false);
+  const [instructionsSeen, setInstructionsSeen] = useState<boolean>(false);
+  const [dismissedInstructionsThisVisit, setDismissedInstructionsThisVisit] =
+    useState<boolean>(false);
   const [showInstructions, setShowInstructions] = useState(false);
+  const [showLandingInstructions, setShowLandingInstructions] = useState(false);
 
   // Live Firestore collections
   const [students, setStudents] = useState<StudentProfile[]>([]);
@@ -160,6 +169,7 @@ export default function App() {
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const initialNotifLoadedRef = useRef(false);
   const autoSyncRosterRef = useRef(false);
+  const lastActivePingRef = useRef<{ uid: string; at: number }>({ uid: '', at: 0 });
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -168,23 +178,26 @@ export default function App() {
     }, 3500);
   };
 
-  const needsInstallGate = !isInstalled && !installConfirmed;
+  const needsInstallGate = Boolean(user) && !isInstalled && !installConfirmed;
   const shouldShowInstructionsModal =
-    !needsInstallGate && (showInstructions || !instructionsSeen);
+    Boolean(user) &&
+    !needsInstallGate &&
+    (showInstructions || !dismissedInstructionsThisVisit || !instructionsSeen);
 
   const handleInstallGateComplete = () => {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(INSTALL_DONE_STORAGE_KEY, '1');
+    if (user && typeof window !== 'undefined') {
+      window.localStorage.setItem(`${INSTALL_DONE_STORAGE_PREFIX}${user.uid}`, '1');
     }
     setInstallConfirmed(true);
     setShowInstructions(true);
   };
 
   const handleCloseInstructions = () => {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(INSTRUCTIONS_SEEN_STORAGE_KEY, '1');
+    if (user && typeof window !== 'undefined') {
+      window.localStorage.setItem(`${INSTRUCTIONS_SEEN_STORAGE_PREFIX}${user.uid}`, '1');
+      setInstructionsSeen(true);
     }
-    setInstructionsSeen(true);
+    setDismissedInstructionsThisVisit(true);
     setShowInstructions(false);
   };
 
@@ -194,8 +207,22 @@ export default function App() {
       setUser(fbUser);
       if (fbUser) {
         setIsAdmin(isBootstrappedAdminEmail(fbUser.email));
+        setShowLandingInstructions(false);
+        setDismissedInstructionsThisVisit(false);
+        if (typeof window !== 'undefined') {
+          setInstallConfirmed(
+            window.localStorage.getItem(`${INSTALL_DONE_STORAGE_PREFIX}${fbUser.uid}`) === '1'
+          );
+          setInstructionsSeen(
+            window.localStorage.getItem(`${INSTRUCTIONS_SEEN_STORAGE_PREFIX}${fbUser.uid}`) === '1'
+          );
+        }
       } else {
         setIsAdmin(false);
+        setInstallConfirmed(false);
+        setInstructionsSeen(false);
+        setDismissedInstructionsThisVisit(false);
+        setShowInstructions(false);
         setStudents([]);
         setMySwipes([]);
         setMyAceVotes([]);
@@ -345,6 +372,45 @@ export default function App() {
     [studentsByUid, user]
   );
 
+  const pingMyLastActive = (force = false) => {
+    if (!user || !myProfile) return;
+    const now = Date.now();
+    const minInterval = force ? 15_000 : 90_000;
+    if (
+      lastActivePingRef.current.uid === user.uid &&
+      now - lastActivePingRef.current.at < minInterval
+    ) {
+      return;
+    }
+    lastActivePingRef.current = { uid: user.uid, at: now };
+    void touchMyLastActive(user.uid);
+  };
+
+  useEffect(() => {
+    if (!authReady || !user || !myProfile) return;
+    pingMyLastActive(false);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        pingMyLastActive(false);
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        pingMyLastActive(false);
+      }
+    }, 120_000);
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [authReady, user?.uid, Boolean(myProfile)]);
+
   const otherStudents = useMemo(
     () => (user ? students.filter((s) => s.uid !== user.uid) : []),
     [students, user]
@@ -402,8 +468,15 @@ export default function App() {
     () => demoStudents.filter((s) => !DEMO_STUDENT_UIDS.has(s.uid)),
     [demoStudents]
   );
+  const legacyTextDemoStudents = useMemo(
+    () =>
+      realDemoStudents.filter(
+        (s) => !s.claimedByUid && isLegacySeededBio(s.bio)
+      ),
+    [realDemoStudents]
+  );
 
-  // Automatically upgrade legacy 50-card placeholder set (or initialize roster) for admin
+  // Automatically upgrade legacy demo cards (and convert old invented bios to unset placeholder) for admin
   useEffect(() => {
     if (!authReady || !user || !isAdmin || !profileLoaded) return;
     if (autoSyncRosterRef.current) return;
@@ -412,7 +485,8 @@ export default function App() {
       typeof window !== 'undefined' &&
       window.sessionStorage.getItem('chavrutinder_cleared_demo') === '1';
 
-    const shouldUpgradeLegacy = legacyDemoStudents.length > 0;
+    const shouldUpgradeLegacy =
+      legacyDemoStudents.length > 0 || legacyTextDemoStudents.length > 0;
     const shouldInitRoster = realDemoStudents.length === 0 && !clearedFlag;
 
     if (!shouldUpgradeLegacy && !shouldInitRoster) {
@@ -423,10 +497,19 @@ export default function App() {
     autoSyncRosterRef.current = true;
     void adminSeedDemoStudents(students).then(({ added, removed }) => {
       if (added > 0 || removed > 0) {
-        showToast(`נטענו כל ${DEMO_STUDENTS.length} כרטיסיות תלמידי הישיבה!`);
+        showToast(`כרטיסיות תלמידי הישיבה עודכנו (${DEMO_STUDENTS.length})!`);
       }
     });
-  }, [authReady, user, isAdmin, profileLoaded, legacyDemoStudents.length, realDemoStudents.length, students]);
+  }, [
+    authReady,
+    user,
+    isAdmin,
+    profileLoaded,
+    legacyDemoStudents.length,
+    legacyTextDemoStudents.length,
+    realDemoStudents.length,
+    students,
+  ]);
 
   const allAceStudents = useMemo(
     () =>
@@ -439,7 +522,7 @@ export default function App() {
   const deckCards = useMemo(() => {
     if (!user) return [];
     return students
-      .filter((s) => s.uid !== user.uid && !swipedUids.has(s.uid))
+      .filter((s) => s.uid !== user.uid && !swipedUids.has(s.uid) && !matchesByPeerUid.has(s.uid))
       .filter((s) => matchesShiursFilter(s.shiur, filters.shiurs))
       .filter((s) => (filters.seder === 'הכל' ? true : s.sedarim.includes(filters.seder)))
       .filter((s) => (filters.acesOnly ? isAnyAce(s) : true))
@@ -449,20 +532,34 @@ export default function App() {
         filters.learningStyle === 'הכל' ? true : s.learningStyle === filters.learningStyle
       )
       .sort((a, b) => {
-        if (filters.sortBy === 'compatibility') {
+        const aLastMs = getStudentLastActiveMs(a);
+        const bLastMs = getStudentLastActiveMs(b);
+
+        if (filters.sortBy === 'lastActive') {
+          if (aLastMs !== bLastMs) return bLastMs - aLastMs;
+        } else if (filters.sortBy === 'compatibility') {
           const scoreA = calculateChavrutaCompatibility(myProfile, a)?.score ?? 0;
           const scoreB = calculateChavrutaCompatibility(myProfile, b)?.score ?? 0;
           if (scoreA !== scoreB) return scoreB - scoreA;
         }
+
         const aAvail = a.availableNow ? 1 : 0;
         const bAvail = b.availableNow ? 1 : 0;
         if (aAvail !== bAvail) return bAvail - aAvail;
         const aAce = isAnyAce(a) ? 1 : 0;
         const bAce = isAnyAce(b) ? 1 : 0;
         if (aAce !== bAce) return bAce - aAce;
-        return b.likesReceivedCount - a.likesReceivedCount;
+
+        const aHasActivity = aLastMs > 0 ? 1 : 0;
+        const bHasActivity = bLastMs > 0 ? 1 : 0;
+        if (aHasActivity !== bHasActivity) return bHasActivity - aHasActivity;
+
+        if (b.likesReceivedCount !== a.likesReceivedCount) {
+          return b.likesReceivedCount - a.likesReceivedCount;
+        }
+        return bLastMs - aLastMs;
       });
-  }, [students, user, swipedUids, filters, myProfile]);
+  }, [students, user, swipedUids, matchesByPeerUid, filters, myProfile]);
 
   const canSuperLikeToday = useMemo(() => {
     if (!myProfile) return false;
@@ -470,7 +567,16 @@ export default function App() {
   }, [myProfile]);
 
   // Handlers
-  const handleSignIn = async () => {
+  const handleSignIn = async (claimUid?: string) => {
+    const cleanClaimUid = claimUid || '';
+    setPreselectedClaimUid(cleanClaimUid);
+    if (typeof window !== 'undefined') {
+      if (cleanClaimUid) {
+        window.sessionStorage.setItem(CLAIM_UID_STORAGE_KEY, cleanClaimUid);
+      } else {
+        window.sessionStorage.removeItem(CLAIM_UID_STORAGE_KEY);
+      }
+    }
     setSigningIn(true);
     setAuthError(null);
     try {
@@ -488,6 +594,10 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    setPreselectedClaimUid('');
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(CLAIM_UID_STORAGE_KEY);
+    }
     await signOut(auth);
   };
 
@@ -495,6 +605,20 @@ export default function App() {
     if (!user) return;
     await upsertMyProfile(user.uid, input, myProfile);
     showToast(myProfile ? 'הכרטיסייה שלך עודכנה!' : 'ברוך הבא לחברותינדר של אורות שאול!');
+  };
+
+  const handleClaimCard = async (
+    targetRosterUid: string,
+    seedCard: StudentProfile | DemoStudentSeed | null,
+    input: ProfileFormInput
+  ) => {
+    if (!user) return;
+    await claimStudentCard(user.uid, targetRosterUid, seedCard, input);
+    setPreselectedClaimUid('');
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(CLAIM_UID_STORAGE_KEY);
+    }
+    showToast('הכרטיסייה שויכה בהצלחה! ברוך הבא לחברותינדר.');
   };
 
   const handleToggleAvailableNow = async (nextValue: boolean) => {
@@ -517,6 +641,7 @@ export default function App() {
   const handleSwipe = async (target: StudentProfile, direction: SwipeDirection) => {
     if (!myProfile) return;
     const result = await performSwipe(myProfile, target, direction);
+    pingMyLastActive(true);
     if (result.matched && result.matchId) {
       setCelebration({
         peer: target,
@@ -530,9 +655,26 @@ export default function App() {
     }
   };
 
+  const handleRemoveLike = async (target: StudentProfile) => {
+    if (!user) return;
+    const removedDir = await removeSwipe(user.uid, target.uid);
+    if (removedDir) {
+      showToast(`הלייק מ-${target.displayName} הוסר.`);
+    }
+  };
+
+  const handleUndoSwipe = async (targetUid: string) => {
+    if (!user) return;
+    const removedDir = await removeSwipe(user.uid, targetUid);
+    if (removedDir === 'like' || removedDir === 'superlike') {
+      showToast('הלייק בוטל והכרטיסייה חזרה לחפיסה.');
+    }
+  };
+
   const handleRespondNotification = async (notif: NotificationRecord, accept: boolean) => {
     if (!myProfile) return;
     const result = await respondToNotification(myProfile, notif, accept);
+    pingMyLastActive(true);
     if (result.matched && result.matchId) {
       const peer = studentsByUid.get(notif.fromUid);
       if (peer) {
@@ -595,20 +737,15 @@ export default function App() {
           onSignIn={handleSignIn}
           signingIn={signingIn}
           authError={authError}
-          onOpenInstructions={() => setShowInstructions(true)}
+          onOpenInstructions={() => setShowLandingInstructions(true)}
           isDark={isDark}
           onToggleDark={toggleDarkMode}
         />
-        {needsInstallGate && (
-          <InstallGateModal
-            isInstallable={isInstallable}
-            isIOS={isIOS}
-            onInstall={install}
-            onConfirmInstalled={handleInstallGateComplete}
+        {showLandingInstructions && (
+          <InstructionsModal
+            isFirstTime={false}
+            onClose={() => setShowLandingInstructions(false)}
           />
-        )}
-        {shouldShowInstructionsModal && (
-          <InstructionsModal onClose={handleCloseInstructions} />
         )}
         <OfflineIndicator />
       </>
@@ -954,7 +1091,8 @@ export default function App() {
                 onAceVote={handleDoubleTapAceVote}
                 onResetPasses={() => resetMyPasses(passSwipes)}
                 onResetFilteredPasses={(swipes) => resetMyPasses(swipes)}
-                onUndoPass={(swipe) => resetMyPasses([swipe])}
+                onUndoSwipe={handleUndoSwipe}
+                onRemoveLike={handleRemoveLike}
                 onToggleAvailableNow={handleToggleAvailableNow}
                 onOpenMatchChat={handleOpenMatchChat}
                 onSeedDemoStudents={
@@ -1143,6 +1281,8 @@ export default function App() {
             matches={matches}
             studentsByUid={studentsByUid}
             selectedMatchId={selectedMatchId}
+            myAceVotedUids={myAceVotedUids}
+            onAceVote={handleDoubleTapAceVote}
             onSelectMatch={setSelectedMatchId}
           />
         ) : activeTab === 'leaderboard' ? (
@@ -1202,8 +1342,13 @@ export default function App() {
             profile={myProfile}
             mySwipes={mySwipes}
             matches={matches}
+            studentsByUid={studentsByUid}
+            myAceVotedUids={myAceVotedUids}
             remainingAceVotesToday={remainingAceVotesToday}
             onToggleAvailableNow={handleToggleAvailableNow}
+            onAceVote={handleDoubleTapAceVote}
+            onOpenMatchChat={handleOpenMatchChat}
+            onRemoveLike={handleRemoveLike}
             onEdit={() => setEditingProfile(true)}
             onSignOut={() => void handleSignOut()}
           />
@@ -1256,14 +1401,25 @@ export default function App() {
         </div>
       )}
 
-      {/* First-Time Onboarding or Profile Editor Modal */}
-      {(!myProfile || editingProfile) && (
+      {/* First-Time Claim Your Card Onboarding (when signed in without own card) */}
+      {!myProfile && !needsInstallGate && !shouldShowInstructionsModal && (
+        <ClaimCardModal
+          students={students}
+          initialRosterUid={preselectedClaimUid}
+          onClaimCard={handleClaimCard}
+          onSignOut={() => void handleSignOut()}
+        />
+      )}
+
+      {/* Own Profile Editor Modal */}
+      {editingProfile && myProfile && (
         <ProfileSetupModal
           existingProfile={myProfile}
-          defaultDisplayName={user.displayName || ''}
-          isFirstTime={!myProfile}
+          defaultDisplayName={myProfile.displayName}
+          isFirstTime={false}
+          lockDisplayName={true}
           onSave={handleSaveProfile}
-          onClose={myProfile ? () => setEditingProfile(false) : undefined}
+          onClose={() => setEditingProfile(false)}
         />
       )}
 
@@ -1289,9 +1445,12 @@ export default function App() {
         />
       )}
 
-      {/* Instructions Modal (auto-opens after install / first standalone launch, and via ? button) */}
+      {/* Instructions Modal (interactive 3-card tutorial on first open, or via ? button) */}
       {shouldShowInstructionsModal && (
-        <InstructionsModal onClose={handleCloseInstructions} />
+        <InstructionsModal
+          isFirstTime={!instructionsSeen}
+          onClose={handleCloseInstructions}
+        />
       )}
 
       <OfflineIndicator />

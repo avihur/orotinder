@@ -4,25 +4,31 @@ import {
   Award,
   Check,
   ChevronUp,
+  Clock,
   Filter,
+  Heart,
   MessageSquare,
   Radio,
   RotateCcw,
   Search,
   Sparkles,
+  Star,
   Undo2,
   User,
   Users,
   X,
 } from 'lucide-react';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import {
   DEMO_STUDENTS,
   isAnyAce,
+  isUnclaimedRosterDetails,
   LEARNING_STYLE_OPTIONS,
   MASECHET_OPTIONS,
   matchesShiursFilter,
   SEDER_OPTIONS,
   SHIUR_OPTIONS,
+  UNSET_DETAIL_TEXT,
 } from '../constants/yeshivaData';
 import type {
   DeckFilters,
@@ -33,6 +39,7 @@ import type {
   SwipeDirection,
   SwipeRecord,
 } from '../types';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import { StudentExpandedModal } from './StudentExpandedModal';
 import { SwipeCard } from './SwipeCard';
 
@@ -57,7 +64,8 @@ interface SwipeDeckProps {
   onAceVote?: (student: StudentProfile) => Promise<void>;
   onResetPasses: () => Promise<void>;
   onResetFilteredPasses?: (swipes: SwipeRecord[]) => Promise<void>;
-  onUndoPass?: (swipe: SwipeRecord) => Promise<void>;
+  onUndoSwipe?: (targetUid: string) => Promise<void>;
+  onRemoveLike?: (student: StudentProfile) => Promise<void>;
   onToggleAvailableNow?: (next: boolean) => Promise<void>;
   onOpenMatchChat?: (matchId: string) => void;
   onSeedDemoStudents?: () => Promise<void>;
@@ -84,28 +92,91 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
   onAceVote,
   onResetPasses,
   onResetFilteredPasses,
-  onUndoPass,
+  onUndoSwipe,
+  onRemoveLike,
   onToggleAvailableNow,
   onOpenMatchChat,
   onSeedDemoStudents,
 }) => {
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [likedDrawerOpen, setLikedDrawerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [pinnedUid, setPinnedUid] = useState<string | null>(null);
   const [optimisticSwipedUids, setOptimisticSwipedUids] = useState<Set<string>>(new Set());
-  const [passUndoStack, setPassUndoStack] = useState<StudentProfile[]>([]);
+  const [swipeUndoStack, setSwipeUndoStack] = useState<
+    Array<{ student: StudentProfile; direction: SwipeDirection }>
+  >([]);
   const [undoing, setUndoing] = useState(false);
+  const [removingLikedUid, setRemovingLikedUid] = useState<string | null>(null);
   const [togglingAvailable, setTogglingAvailable] = useState(false);
   const [expandedUid, setExpandedUid] = useState<string | null>(null);
   const [returningFromExpand, setReturningFromExpand] = useState(false);
   const [shakeSignal, setShakeSignal] = useState(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [personalTagsByTargetUid, setPersonalTagsByTargetUid] = useState<Map<string, string[]>>(
+    () => new Map()
+  );
+  const [topCardReviewTags, setTopCardReviewTags] = useState<string[]>([]);
   const stageTopRef = useRef<HTMLDivElement | null>(null);
   const touchPullStartYRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!myUid) {
+      setPersonalTagsByTargetUid(new Map());
+      return;
+    }
+    const q = query(
+      collection(db, 'users', myUid, 'cardMarks'),
+      where('ownerUid', '==', myUid)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const nextMap = new Map<string, string[]>();
+        for (const d of snap.docs) {
+          const data = d.data();
+          const targetUid = typeof data.targetUid === 'string' ? data.targetUid : d.id;
+          const tags = Array.isArray(data.tags) ? data.tags.map(String) : [];
+          if (tags.length > 0) {
+            nextMap.set(targetUid, tags);
+          }
+        }
+        setPersonalTagsByTargetUid(nextMap);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, `users/${myUid}/cardMarks`);
+      }
+    );
+    return () => unsub();
+  }, [myUid]);
 
   const expandedStudent = useMemo(
     () => (expandedUid ? allStudents.find((s) => s.uid === expandedUid) || null : null),
     [allStudents, expandedUid]
   );
+
+  const likedStudentsList = useMemo(() => {
+    const items: Array<{ student: StudentProfile; swipe: SwipeRecord }> = [];
+    for (const student of allStudents) {
+      const sw = swipesByTargetUid.get(student.uid);
+      if (sw && (sw.direction === 'like' || sw.direction === 'superlike')) {
+        items.push({ student, swipe: sw });
+      }
+    }
+    items.sort((a, b) => {
+      const ta = a.swipe.createdAt?.toMillis?.() ?? 0;
+      const tb = b.swipe.createdAt?.toMillis?.() ?? 0;
+      return tb - ta;
+    });
+    return items;
+  }, [allStudents, swipesByTargetUid]);
 
   // Keep optimisticSwipedUids clean whenever swipesByTargetUid drops undone passes
   useEffect(() => {
@@ -176,6 +247,52 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
 
   const topCard = visibleCards[0] || null;
   const nextCard = visibleCards[1] || null;
+
+  useEffect(() => {
+    if (!topCard) {
+      setTopCardReviewTags([]);
+      return;
+    }
+    const targetUid = topCard.uid;
+    const q = query(
+      collection(db, 'students', targetUid, 'reviews'),
+      where('targetUid', '==', targetUid)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const counts = new Map<string, number>();
+        for (const d of snap.docs) {
+          const tags = Array.isArray(d.data().tags) ? d.data().tags.map(String) : [];
+          for (const t of tags) {
+            counts.set(t, (counts.get(t) || 0) + 1);
+          }
+        }
+        const sorted = Array.from(counts.entries())
+          .sort((a, b) => b[1] - a[1])
+          .map(([tag]) => tag);
+        setTopCardReviewTags(sorted);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, `students/${targetUid}/reviews`);
+      }
+    );
+    return () => unsub();
+  }, [topCard?.uid]);
+
+  const topCardMergedTags = useMemo(() => {
+    if (!topCard) return [];
+    const selfTags = Array.isArray(topCard.tags) ? topCard.tags : [];
+    const personal = personalTagsByTargetUid.get(topCard.uid) || [];
+    return Array.from(new Set([...selfTags, ...personal, ...topCardReviewTags])).slice(0, 5);
+  }, [topCard, personalTagsByTargetUid, topCardReviewTags]);
+
+  const nextCardMergedTags = useMemo(() => {
+    if (!nextCard) return [];
+    const selfTags = Array.isArray(nextCard.tags) ? nextCard.tags : [];
+    const personal = personalTagsByTargetUid.get(nextCard.uid) || [];
+    return Array.from(new Set([...selfTags, ...personal])).slice(0, 5);
+  }, [nextCard, personalTagsByTargetUid]);
   const hasActiveFilter =
     filters.shiurs.length > 0 ||
     filters.seder !== 'הכל' ||
@@ -207,9 +324,7 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
     }
     try {
       await onSwipe(target, direction);
-      if (direction === 'pass') {
-        setPassUndoStack((prev) => [...prev.slice(-19), target]);
-      }
+      setSwipeUndoStack((prev) => [...prev.slice(-19), { student: target, direction }]);
     } catch {
       setOptimisticSwipedUids((prev) => {
         const next = new Set(prev);
@@ -220,24 +335,24 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
     }
   };
 
-  const handleUndoLastPass = async () => {
-    if (undoing || passUndoStack.length === 0 || !onUndoPass) return;
-    const lastTarget = passUndoStack[passUndoStack.length - 1];
-    const swipeRecord: SwipeRecord = swipesByTargetUid.get(lastTarget.uid) || {
-      id: `${myUid}_${lastTarget.uid}`,
-      fromUid: myUid,
-      toUid: lastTarget.uid,
-      direction: 'pass',
-    };
+  const undoableStack = useMemo(
+    () => swipeUndoStack.filter((item) => !matchesByPeerUid.has(item.student.uid)),
+    [swipeUndoStack, matchesByPeerUid]
+  );
+
+  const handleUndoLastSwipe = async () => {
+    if (undoing || undoableStack.length === 0 || !onUndoSwipe) return;
+    const lastEntry = undoableStack[undoableStack.length - 1];
+    const lastTarget = lastEntry.student;
     setUndoing(true);
     try {
-      setPassUndoStack((prev) => prev.slice(0, -1));
+      setSwipeUndoStack((prev) => prev.filter((item) => item.student.uid !== lastTarget.uid));
       setOptimisticSwipedUids((prev) => {
         const next = new Set(prev);
         next.delete(lastTarget.uid);
         return next;
       });
-      await onUndoPass(swipeRecord);
+      await onUndoSwipe(lastTarget.uid);
       setPinnedUid(lastTarget.uid);
     } finally {
       setUndoing(false);
@@ -268,7 +383,7 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
 
   const handleResetPasses = async () => {
     setOptimisticSwipedUids(new Set());
-    setPassUndoStack([]);
+    setSwipeUndoStack((prev) => prev.filter((item) => item.direction !== 'pass'));
     await onResetPasses();
   };
 
@@ -281,7 +396,11 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
       }
       return next;
     });
-    setPassUndoStack([]);
+    setSwipeUndoStack((prev) =>
+      prev.filter(
+        (item) => !matchingPassedSwipes.some((sw) => sw.toUid === item.student.uid)
+      )
+    );
     if (onResetFilteredPasses) {
       await onResetFilteredPasses(matchingPassedSwipes);
     } else {
@@ -296,18 +415,19 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
   const handleSelectStudentCard = async (student: StudentProfile, clearSearch = false) => {
     if (student.uid === myUid) return;
     const existingMatch = matchesByPeerUid.get(student.uid);
-    if (existingMatch && onOpenMatchChat) {
-      onOpenMatchChat(existingMatch.id);
+    const existingSwipe = swipesByTargetUid.get(student.uid);
+    if (existingMatch || (existingSwipe && existingSwipe.direction !== 'pass')) {
+      setReturningFromExpand(false);
+      setExpandedUid(student.uid);
       return;
     }
-    const existingSwipe = swipesByTargetUid.get(student.uid);
-    if (existingSwipe?.direction === 'pass' && onUndoPass) {
+    if (existingSwipe?.direction === 'pass' && onUndoSwipe) {
       setOptimisticSwipedUids((prev) => {
         const next = new Set(prev);
         next.delete(student.uid);
         return next;
       });
-      await onUndoPass(existingSwipe);
+      await onUndoSwipe(student.uid);
     }
     if (
       !matchesShiursFilter(student.shiur, filters.shiurs) ||
@@ -429,10 +549,10 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
                 })}
               </div>
 
-              {/* Sort Order Toggle ("הכי מתאים לי") */}
+              {/* Sort Order Toggle ("רגיל", "פעילים לאחרונה", "הכי מתאים לי") */}
               <div className="pt-2 border-t border-[#F1EFEA] flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-semibold text-[#57534E]">סדר תצוגה:</span>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
                     onClick={() => onChangeFilters({ ...filters, sortBy: 'default' })}
@@ -443,6 +563,18 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
                     }`}
                   >
                     רגיל
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeFilters({ ...filters, sortBy: 'lastActive' })}
+                    className={`inline-flex items-center gap-1 min-h-[34px] px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      filters.sortBy === 'lastActive'
+                        ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                        : 'bg-[#FAF9F7] text-[#57534E] border-[#E7E5E0] hover:bg-[#F1EFEA]'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>פעילים לאחרונה</span>
                   </button>
                   <button
                     type="button"
@@ -556,7 +688,7 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Compact Top Quick-Actions Bar: Live "פנוי לסדר עכשיו" + Filter Trigger */}
+      {/* Compact Top Quick-Actions Bar: Live "פנוי לסדר עכשיו" + Liked Cards + Filter Trigger */}
       <div className="mb-2.5 max-w-[440px] w-full mx-auto flex items-center justify-between gap-2">
         {myProfile && onToggleAvailableNow ? (
           <button
@@ -581,25 +713,174 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
                 myProfile.availableNow ? 'bg-emerald-200 animate-pulse' : 'bg-[#A8A29E]'
               }`}
             />
-            <span>{myProfile.availableNow ? 'פנוי לסדר עכשיו ✓' : 'סמן: פנוי עכשיו'}</span>
+            <span>{myProfile.availableNow ? 'פנוי עכשיו ✓' : 'פנוי עכשיו'}</span>
           </button>
         ) : (
           <div />
         )}
 
-        <button
-          type="button"
-          onClick={() => setFiltersOpen((v) => !v)}
-          className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-            hasActiveFilter || filtersOpen
-              ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
-              : 'bg-white text-[#57534E] border-[#E7E5E0] hover:bg-[#F1EFEA]'
-          }`}
-        >
-          <Filter className="w-3.5 h-3.5" />
-          <span>סינון ומיון</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setLikedDrawerOpen((v) => !v);
+              setFiltersOpen(false);
+            }}
+            className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+              likedDrawerOpen
+                ? 'bg-[#15803D] text-white border-[#15803D]'
+                : 'bg-white text-[#57534E] border-[#E7E5E0] hover:bg-[#F1EFEA]'
+            }`}
+          >
+            <Heart className="w-3.5 h-3.5" />
+            <span>שלחתי לייק ({likedStudentsList.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFiltersOpen((v) => !v);
+              setLikedDrawerOpen(false);
+            }}
+            className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+              hasActiveFilter || filtersOpen
+                ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                : 'bg-white text-[#57534E] border-[#E7E5E0] hover:bg-[#F1EFEA]'
+            }`}
+          >
+            <Filter className="w-3.5 h-3.5" />
+            <span>סינון ומיון</span>
+          </button>
+        </div>
       </div>
+
+      {/* Pop-down Drawer: Previously Liked Student Cards */}
+      <AnimatePresence>
+        {likedDrawerOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -16, height: 0 }}
+            animate={{ opacity: 1, y: 0, height: 'auto' }}
+            exit={{ opacity: 0, y: -12, height: 0 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+            className="overflow-hidden mb-3 max-w-[440px] w-full mx-auto"
+          >
+            <div className="rounded-2xl bg-white border border-[#D6D3CD] shadow-lg p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-sm font-bold text-[#1C1917]">
+                  <Heart className="w-4 h-4 text-[#15803D]" />
+                  <span>כרטיסיות שעשית עליהן לייק ({likedStudentsList.length})</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLikedDrawerOpen(false)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F1EFEA] text-xs font-semibold text-[#1C1917] hover:bg-[#E7E5E0] cursor-pointer"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>סגור</span>
+                </button>
+              </div>
+
+              {likedStudentsList.length === 0 ? (
+                <p className="text-xs text-[#78716C] py-2">
+                  עדיין לא שלחת לייק לאף תלמיד. כשתעשה סוויפ ימינה או סדר בוקר תוכל לחזור לצפות בכרטיסייה כאן.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#F1EFEA] max-h-72 overflow-y-auto">
+                  {likedStudentsList.map(({ student, swipe }) => {
+                    const match = matchesByPeerUid.get(student.uid);
+                    return (
+                      <div
+                        key={student.uid}
+                        className="py-2 px-1.5 flex items-center justify-between gap-2 hover:bg-[#FAF9F7] rounded-xl transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReturningFromExpand(false);
+                            setExpandedUid(student.uid);
+                          }}
+                          className="flex-1 min-w-0 flex items-center gap-2.5 text-right cursor-pointer"
+                        >
+                          <div className="w-10 h-10 rounded-xl overflow-hidden bg-[#F1EFEA] border border-[#E7E5E0] shrink-0 flex items-center justify-center">
+                            {student.photoUrl ? (
+                              <img
+                                src={student.photoUrl}
+                                alt={student.displayName}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover object-top"
+                              />
+                            ) : (
+                              <User className="w-4 h-4 text-[#78716C]" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#1C1917] truncate flex items-center gap-1.5">
+                              <span>{student.displayName}</span>
+                              {isAnyAce(student) && (
+                                <Award className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+                              )}
+                            </p>
+                            <p className="text-[11px] text-[#78716C] truncate">
+                              {student.shiur} ·{' '}
+                              {isUnclaimedRosterDetails(student)
+                                ? UNSET_DETAIL_TEXT
+                                : `מסכת ${student.favoriteMasechet}`}
+                            </p>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {match ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-[#15803D]">
+                              מאץ׳ ✓
+                            </span>
+                          ) : (
+                            <>
+                              {swipe.direction === 'superlike' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-[#B45309]">
+                                  <Star className="w-3 h-3 fill-amber-400" />
+                                  סדר בוקר
+                                </span>
+                              )}
+                              {onRemoveLike && (
+                                <button
+                                  type="button"
+                                  disabled={removingLikedUid === student.uid}
+                                  onClick={async () => {
+                                    setRemovingLikedUid(student.uid);
+                                    try {
+                                      setSwipeUndoStack((prev) =>
+                                        prev.filter((item) => item.student.uid !== student.uid)
+                                      );
+                                      setOptimisticSwipedUids((prev) => {
+                                        const next = new Set(prev);
+                                        next.delete(student.uid);
+                                        return next;
+                                      });
+                                      await onRemoveLike(student);
+                                    } finally {
+                                      setRemovingLikedUid((curr) =>
+                                        curr === student.uid ? null : curr
+                                      );
+                                    }
+                                  }}
+                                  className="px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-bold text-[#BE123C] transition-colors disabled:opacity-50 cursor-pointer"
+                                >
+                                  {removingLikedUid === student.uid ? 'מסיר...' : 'הסר לייק'}
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Larger Focal Swipe Card Stage */}
       <LayoutGroup>
@@ -611,6 +892,8 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
                   key={nextCard.uid}
                   student={nextCard}
                   myProfile={myProfile}
+                  nowMs={nowMs}
+                  cardTags={nextCardMergedTags}
                   isTop={false}
                   canSuperLike={canSuperLikeToday}
                   onSwipe={() => undefined}
@@ -621,6 +904,8 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
                   key={topCard.uid}
                   student={topCard}
                   myProfile={myProfile}
+                  nowMs={nowMs}
+                  cardTags={topCardMergedTags}
                   isTop={true}
                   canSuperLike={canSuperLikeToday}
                   canAceVote={
@@ -734,13 +1019,33 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
             <StudentExpandedModal
               student={expandedStudent}
               myProfile={myProfile}
+              nowMs={nowMs}
               canSuperLike={canSuperLikeToday}
               hasVotedAce={myAceVotedUids?.has(expandedStudent.uid) ?? false}
+              existingSwipeDirection={swipesByTargetUid.get(expandedStudent.uid)?.direction ?? null}
+              matchId={matchesByPeerUid.get(expandedStudent.uid)?.id ?? null}
+              disableSharedLayout={topCard?.uid !== expandedStudent.uid}
               onClose={() => {
                 setReturningFromExpand(true);
                 setExpandedUid(null);
               }}
               onAceVote={onAceVote ? () => void onAceVote(expandedStudent) : undefined}
+              onOpenMatchChat={onOpenMatchChat}
+              onRemoveLike={
+                onRemoveLike
+                  ? async () => {
+                      setSwipeUndoStack((prev) =>
+                        prev.filter((item) => item.student.uid !== expandedStudent.uid)
+                      );
+                      setOptimisticSwipedUids((prev) => {
+                        const next = new Set(prev);
+                        next.delete(expandedStudent.uid);
+                        return next;
+                      });
+                      await onRemoveLike(expandedStudent);
+                    }
+                  : undefined
+              }
               onSwipe={(dir) => {
                 const target = expandedStudent;
                 setReturningFromExpand(false);
@@ -752,19 +1057,21 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
         </AnimatePresence>
       </LayoutGroup>
 
-      {/* Undo Last Pass + Subtle Gesture Guide */}
+      {/* Undo Last Swipe (Pass / Like / Superlike) + Subtle Gesture Guide */}
       <div className="mt-2.5 max-w-[440px] w-full mx-auto text-center space-y-2">
-        {passUndoStack.length > 0 && onUndoPass && (
+        {undoableStack.length > 0 && onUndoSwipe && (
           <div className="flex justify-center">
             <button
               type="button"
               disabled={undoing}
-              onClick={() => void handleUndoLastPass()}
+              onClick={() => void handleUndoLastSwipe()}
               className="inline-flex items-center gap-1.5 min-h-[36px] px-4 rounded-xl border border-[#D6D3CD] bg-white text-xs font-semibold text-[#1E3A8A] shadow-sm hover:bg-[#F1EFEA] transition-colors disabled:opacity-50 cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5 shrink-0" />
               <span>
-                בטל החלקה אחרונה ({passUndoStack[passUndoStack.length - 1].displayName})
+                {undoableStack[undoableStack.length - 1].direction === 'pass'
+                  ? `בטל מיתותא (${undoableStack[undoableStack.length - 1].student.displayName})`
+                  : `הסר לייק אחרון (${undoableStack[undoableStack.length - 1].student.displayName})`}
               </span>
             </button>
           </div>
@@ -854,11 +1161,11 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
                         className="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-[#92400E] hover:bg-amber-100 whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         {match
-                          ? 'פתח צ׳אט'
+                          ? 'צפה בכרטיסייה'
                           : swipe?.direction === 'pass'
                           ? 'החזר לחפיסה'
                           : swipe
-                          ? 'נשלחה בקשה'
+                          ? 'לייק · צפה בכרטיסייה'
                           : 'הצג כרטיסייה'}
                       </button>
                     )}
@@ -948,12 +1255,12 @@ export const SwipeDeck: React.FC<SwipeDeckProps> = ({
                       {match ? (
                         <span className="inline-flex items-center gap-1 text-[#1E3A8A]">
                           <MessageSquare className="w-3.5 h-3.5" />
-                          פתח צ׳אט
+                          מאץ׳ · צפה בכרטיסייה
                         </span>
                       ) : swipe?.direction === 'pass' ? (
                         <span className="text-[#B45309]">מיתותא · הצג מחדש</span>
                       ) : swipe ? (
-                        <span className="text-[#15803D]">כבר נשלחה בקשה</span>
+                        <span className="text-[#15803D]">עשית לייק · צפה בכרטיסייה</span>
                       ) : (
                         <span className="text-[#1E3A8A]">הצג כרטיסייה</span>
                       )}

@@ -36,6 +36,10 @@ export interface StudentProfile {
   isDemo: boolean;
   isActive: boolean;
   availableNow?: boolean;
+  claimedByUid?: string;
+  claimedFromUid?: string;
+  tags?: string[];
+  lastActiveAt?: Timestamp | null;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -88,7 +92,27 @@ export interface ChatMessageRecord {
   senderName: string;
   participants: string[];
   text: string;
+  messageType?: 'text' | 'voice';
+  audioData?: string;
+  audioDurationSec?: number;
   createdAt?: Timestamp | null;
+}
+
+export interface AnonymousReviewRecord {
+  id: string;
+  targetUid: string;
+  rating: number;
+  tags: string[];
+  quote: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface PersonalCardMarkRecord {
+  ownerUid: string;
+  targetUid: string;
+  tags: string[];
+  note: string;
+  updatedAt?: Timestamp | null;
 }
 
 export interface DeckFilters {
@@ -98,7 +122,7 @@ export interface DeckFilters {
   availableNowOnly: boolean;
   masechet: string;
   learningStyle: string;
-  sortBy: 'default' | 'compatibility';
+  sortBy: 'default' | 'compatibility' | 'lastActive';
 }
 
 /**
@@ -119,6 +143,12 @@ export const BLUEPRINT_LIMITS = {
   aceTitleMax: 48,
   messageMin: 1,
   messageMax: 500,
+  audioDataMax: 350000,
+  voiceMaxDurationSec: 30,
+  reviewQuoteMax: 120,
+  cardMarkNoteMax: 120,
+  profileTagsMax: 5,
+  tagMaxLength: 60,
 } as const;
 
 export function clampText(value: string, maxLen: number): string {
